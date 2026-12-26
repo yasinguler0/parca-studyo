@@ -3,10 +3,12 @@ Parça Stüdyosu — Aşama 2 Sunucusu (FastAPI)
 
 Görevleri:
 1. Web arayüzünü (HTML, CSS, JS, yerel Three.js dosyaları) sunmak.
-2. Aktif tarama klasöründeki gerçek OBJ, MTL ve doku (PNG/JPG) dosyalarını okumak,
-   köşe/üçgen sayısı ile ham boyut zarfını hesaplamak.
-3. Kullanıcının 3D model üzerinde seçtiği iki nokta (A, B) ve girdiği gerçek
-   milimetre mesafesinden ölçek katsayısını hesaplayıp `olcek.json` dosyasına kaydetmek.
+2. Aktif tarama klasöründeki gerçek OBJ modelini analiz edip altlık kâğıdını otomatik
+   temizlemek (`temiz_*.obj`), parçanın en uzun dış kenarına otomatik A-B referans
+   noktaları önermek ve hem temiz hem ham modeli sunmak.
+3. Kareli kâğıt (örn. 1 kare = 5 mm) kullanıldıysa kâğıt dokusundan 2D FFT ile
+   otomatik ön ölçek tahmin etmek ("durum": "tahmin" olarak işaretlenir) veya
+   kullanıcının kumpas/cetvel ölçüsünü ("durum": "olculdu") `olcek.json`a kaydetmek.
 """
 
 from __future__ import annotations
@@ -23,6 +25,12 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from backend.geometri import (
+    kaynak_obj_bul,
+    kareli_kagit_olcegi_bul,
+    taramayi_analiz_et_ve_temizle,
+)
+
 KOK_DIZIN = Path(__file__).resolve().parent.parent
 ARAYUZ_DIZIN = KOK_DIZIN / "frontend"
 VERI_DIZIN = KOK_DIZIN / "data"
@@ -33,14 +41,21 @@ AYAR_DOSYASI = VERI_DIZIN / "oturum.json"
 IZINLI_UZANTILAR = {".obj", ".mtl", ".png", ".jpg", ".jpeg", ".webp"}
 
 
+def aktif_klasor_kaydet(yol: Path) -> None:
+    VERI_DIZIN.mkdir(parents=True, exist_ok=True)
+    AYAR_DOSYASI.write_text(
+        json.dumps({"aktif_klasor": str(yol.resolve())}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
 def baslangic_klasoru_hazirla() -> Path:
-    """İlk çalıştırmada Aşama 1'de üretilen gerçek taramayı veri klasörüne kopyalar."""
     VERI_DIZIN.mkdir(parents=True, exist_ok=True)
     if AYAR_DOSYASI.exists():
         try:
             kayit = json.loads(AYAR_DOSYASI.read_text(encoding="utf-8"))
             yol = Path(kayit.get("aktif_klasor", "")).expanduser().resolve()
-            if yol.is_dir() and list(yol.glob("*.obj")):
+            if yol.is_dir() and kaynak_obj_bul(yol) is not None:
                 return yol
         except Exception:
             pass
@@ -54,91 +69,80 @@ def baslangic_klasoru_hazirla() -> Path:
     return VARSAYILAN_TARAMA
 
 
-def aktif_klasor_kaydet(yol: Path) -> None:
-    VERI_DIZIN.mkdir(parents=True, exist_ok=True)
-    AYAR_DOSYASI.write_text(
-        json.dumps({"aktif_klasor": str(yol.resolve())}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-
-
 AKTIF_KLASOR: Path = baslangic_klasoru_hazirla()
-# OBJ önbelleği: dosya değişmedikçe her istekte 130 bin satırı tekrar okumamak için.
-_OBJ_ONBELLEK: dict[str, tuple[float, dict]] = {}
 
 
-def obj_ozeti_hesapla(obj_yolu: Path) -> dict:
-    """OBJ dosyasından gerçek köşe sayısını, üçgen sayısını ve ham kutu boyutunu okur."""
-    anahtar = str(obj_yolu.resolve())
-    mtime = obj_yolu.stat().st_mtime
-    if anahtar in _OBJ_ONBELLEK and _OBJ_ONBELLEK[anahtar][0] == mtime:
-        return _OBJ_ONBELLEK[anahtar][1]
+def belirsizlik_listesi_uret(analiz: dict, olcek: Optional[dict]) -> list[dict]:
+    """
+    Modeldeki her ana ölçünün 'Ölçüldü' (yeşil) mü yoksa 'Tahmin / Varsayım' (kırmızı)
+    mı olduğunu açıkça listeler. Ölçülmeyen hiçbir değer kesin gösterilmez.
+    """
+    boy_br, en_br, yuk_br = analiz["parca_ham_boyut"]
+    katsayi = olcek["olcek_katsayisi"] if olcek else None
+    olcek_kesin_mi = bool(olcek and olcek.get("durum") == "olculdu")
 
-    kose_sayisi = 0
-    ucgen_sayisi = 0
-    min_x = min_y = min_z = float("inf")
-    max_x = max_y = max_z = float("-inf")
+    liste: list[dict] = []
+    if olcek_kesin_mi:
+        liste.append(
+            {
+                "ad": olcek.get("aciklama") or "Referans uzunluk (A ↔ B)",
+                "deger": f"{olcek['gercek_mesafe_mm']:.2f} mm",
+                "durum": "olculdu",
+                "etiket": "Ölçüldü",
+            }
+        )
+    elif katsayi:
+        liste.append(
+            {
+                "ad": "Parça toplam boyu (A ↔ B)",
+                "deger": f"~{boy_br * katsayi:.1f} mm",
+                "durum": "tahmin",
+                "etiket": "Tahmin (Kumpasla doğrulayın)",
+            }
+        )
+    else:
+        liste.append(
+            {
+                "ad": "Parça toplam boyu (A ↔ B)",
+                "deger": "Henüz ölçeklenmedi",
+                "durum": "tahmin",
+                "etiket": "İlk ölçü bekleniyor",
+            }
+        )
 
-    with obj_yolu.open("r", encoding="utf-8", errors="ignore") as f:
-        for satir in f:
-            if satir.startswith("v "):
-                parcalar = satir.split()
-                if len(parcalar) >= 4:
-                    x, y, z = float(parcalar[1]), float(parcalar[2]), float(parcalar[3])
-                    kose_sayisi += 1
-                    if x < min_x:
-                        min_x = x
-                    if y < min_y:
-                        min_y = y
-                    if z < min_z:
-                        min_z = z
-                    if x > max_x:
-                        max_x = x
-                    if y > max_y:
-                        max_y = y
-                    if z > max_z:
-                        max_z = z
-            elif satir.startswith("f "):
-                # Çokgen yüzleri üçgen sayısına çevir (n köşeli yüz = n - 2 üçgen)
-                kose_adedi = len(satir.split()) - 1
-                if kose_adedi >= 3:
-                    ucgen_sayisi += kose_adedi - 2
-
-    if kose_sayisi == 0:
-        min_x = min_y = min_z = max_x = max_y = max_z = 0.0
-
-    ozet = {
-        "kose_sayisi": kose_sayisi,
-        "ucgen_sayisi": ucgen_sayisi,
-        "ham_zarf": {
-            "min": [round(min_x, 6), round(min_y, 6), round(min_z, 6)],
-            "max": [round(max_x, 6), round(max_y, 6), round(max_z, 6)],
-            "boyut": [
-                round(max_x - min_x, 6),
-                round(max_y - min_y, 6),
-                round(max_z - min_z, 6),
-            ],
-        },
-    }
-    _OBJ_ONBELLEK[anahtar] = (mtime, ozet)
-    return ozet
+    liste.append(
+        {
+            "ad": "Parça dış genişliği",
+            "deger": f"~{en_br * katsayi:.1f} mm" if katsayi else f"{en_br:.3f} br",
+            "durum": "tahmin",
+            "etiket": "Tahmin (Ölçü alınacak)",
+        }
+    )
+    liste.append(
+        {
+            "ad": "Parça dış kalınlığı / yüksekliği",
+            "deger": f"~{yuk_br * katsayi:.1f} mm" if katsayi else f"{yuk_br:.3f} br",
+            "durum": "tahmin",
+            "etiket": "Tahmin (Ölçü alınacak)",
+        }
+    )
+    return liste
 
 
 def tarama_bilgisi_oku(klasor: Path) -> dict:
-    obj_dosyalari = sorted(klasor.glob("*.obj"))
-    if not obj_dosyalari:
+    kaynak_obj = kaynak_obj_bul(klasor)
+    if kaynak_obj is None:
         raise HTTPException(
             status_code=404,
             detail=f"Bu klasörde .obj dosyası bulunamadı: {klasor}",
         )
 
-    obj_yolu = obj_dosyalari[0]
-    aday_mtl = obj_yolu.with_suffix(".mtl")
+    analiz = taramayi_analiz_et_ve_temizle(klasor)
+    aday_mtl = kaynak_obj.with_suffix(".mtl")
     if not aday_mtl.exists():
         mtller = sorted(klasor.glob("*.mtl"))
         aday_mtl = mtller[0] if mtller else None
 
-    ozet = obj_ozeti_hesapla(obj_yolu)
     olcek_yolu = klasor / "olcek.json"
     olcek_verisi = None
     if olcek_yolu.exists():
@@ -147,19 +151,29 @@ def tarama_bilgisi_oku(klasor: Path) -> dict:
         except Exception:
             olcek_verisi = None
 
+    temiz_obj_adi = analiz["temiz_obj"]
     return {
         "klasor_yolu": str(klasor),
         "klasor_adi": klasor.name,
-        "obj_dosyasi": obj_yolu.name,
+        "obj_dosyasi": kaynak_obj.name,
+        "temiz_obj_dosyasi": temiz_obj_adi,
         "mtl_dosyasi": aday_mtl.name if aday_mtl and aday_mtl.exists() else None,
-        "obj_url": f"/api/tarama/dosya/{obj_yolu.name}",
+        "ham_obj_url": f"/api/tarama/dosya/{kaynak_obj.name}",
+        "temiz_obj_url": f"/api/tarama/dosya/{temiz_obj_adi}",
         "mtl_url": (
             f"/api/tarama/dosya/{aday_mtl.name}"
             if aday_mtl and aday_mtl.exists()
             else None
         ),
-        **ozet,
+        "zemin_temizlendi": analiz["zemin_temizlendi"],
+        "ham_kose_sayisi": analiz["ham_kose_sayisi"],
+        "ham_ucgen_sayisi": analiz["ham_ucgen_sayisi"],
+        "temiz_kose_sayisi": analiz["temiz_kose_sayisi"],
+        "temiz_ucgen_sayisi": analiz["temiz_ucgen_sayisi"],
+        "parca_ham_boyut": analiz["parca_ham_boyut"],
+        "onerilen_ab": analiz["onerilen_ab"],
         "olcek": olcek_verisi,
+        "belirsizlikler": belirsizlik_listesi_uret(analiz, olcek_verisi),
     }
 
 
@@ -170,11 +184,15 @@ class OlcekIstegi(BaseModel):
     aciklama: Optional[str] = Field(default="")
 
 
+class KareliAltlikIstegi(BaseModel):
+    kare_mm: float = Field(default=5.0, gt=0.5, le=100.0)
+
+
 class KlasorDegistirIstegi(BaseModel):
     klasor_yolu: str
 
 
-app = FastAPI(title="Parça Stüdyosu API", version="0.2.0")
+app = FastAPI(title="Parça Stüdyosu API", version="0.2.1")
 app.mount("/static", StaticFiles(directory=str(ARAYUZ_DIZIN)), name="static")
 
 
@@ -206,7 +224,7 @@ def tarama_klasoru_degistir(istek: KlasorDegistirIstegi) -> dict:
     yeni_yol = Path(istek.klasor_yolu.strip()).expanduser().resolve()
     if not yeni_yol.is_dir():
         raise HTTPException(status_code=400, detail=f"Klasör bulunamadı: {yeni_yol}")
-    if not list(yeni_yol.glob("*.obj")):
+    if kaynak_obj_bul(yeni_yol) is None:
         raise HTTPException(
             status_code=400,
             detail=f"Seçilen klasörde .obj uzantılı 3D model yok: {yeni_yol}",
@@ -220,14 +238,16 @@ def tarama_klasoru_degistir(istek: KlasorDegistirIstegi) -> dict:
 def olcek_kaydet(istek: OlcekIstegi) -> dict:
     ax, ay, az = istek.nokta_a
     bx, by, bz = istek.nokta_b
-    if not all(math.isfinite(v) for v in (ax, ay, az, bx, by, bz, istek.gercek_mesafe_mm)):
+    if not all(
+        math.isfinite(v) for v in (ax, ay, az, bx, by, bz, istek.gercek_mesafe_mm)
+    ):
         raise HTTPException(status_code=400, detail="Geçersiz sayısal değer gönderildi.")
 
     ham_mesafe = math.sqrt((bx - ax) ** 2 + (by - ay) ** 2 + (bz - az) ** 2)
     if ham_mesafe < 1e-6:
         raise HTTPException(
             status_code=400,
-            detail="A ve B noktaları birbirine çok yakın veya aynı nokta. Lütfen iki ayrı nokta seçin.",
+            detail="A ve B noktaları birbirine çok yakın veya aynı nokta.",
         )
 
     katsayi = istek.gercek_mesafe_mm / ham_mesafe
@@ -239,6 +259,41 @@ def olcek_kaydet(istek: OlcekIstegi) -> dict:
         "olcek_katsayisi": round(katsayi, 6),
         "aciklama": (istek.aciklama or "").strip()[:120],
         "durum": "olculdu",
+        "kaynak": "kullanici_olcumu",
+        "guncellenme_zamani": datetime.now(timezone.utc).isoformat(),
+    }
+
+    olcek_yolu = AKTIF_KLASOR / "olcek.json"
+    gecici_yol = AKTIF_KLASOR / "olcek.json.tmp"
+    gecici_yol.write_text(json.dumps(kayit, ensure_ascii=False, indent=2), encoding="utf-8")
+    gecici_yol.replace(olcek_yolu)
+
+    return tarama_bilgisi_oku(AKTIF_KLASOR)
+
+
+@app.post("/api/olcek/kareli-kagit")
+def kareli_kagit_olcekle(istek: KareliAltlikIstegi) -> dict:
+    try:
+        analiz = taramayi_analiz_et_ve_temizle(AKTIF_KLASOR)
+        bulgu = kareli_kagit_olcegi_bul(AKTIF_KLASOR, kare_mm=istek.kare_mm)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    onerilen = analiz["onerilen_ab"]
+    katsayi = bulgu["olcek_katsayisi"]
+    tahmini_ab_mm = round(onerilen["ham_mesafe"] * katsayi, 2)
+
+    kayit = {
+        "nokta_a": onerilen["nokta_a"],
+        "nokta_b": onerilen["nokta_b"],
+        "ham_mesafe": onerilen["ham_mesafe"],
+        "gercek_mesafe_mm": tahmini_ab_mm,
+        "olcek_katsayisi": katsayi,
+        "aciklama": f"Kareli altlık ({istek.kare_mm:g} mm kare) ön tahmini",
+        "durum": "tahmin",
+        "kaynak": "kareli_kagit",
+        "kare_mm": bulgu["kare_mm"],
+        "sinyal_orani": bulgu["sinyal_orani"],
         "guncellenme_zamani": datetime.now(timezone.utc).isoformat(),
     }
 

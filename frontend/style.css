@@ -297,35 +297,36 @@ body {
 /* Sahne Üstü Yüzen Araç Çubukları */
 .sahne-arac-cubugu {
   position: absolute;
-  top: var(--bosluk-3);
+  top: var(--bosluk-2);
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   background: var(--renk-zemin-cam);
   backdrop-filter: blur(10px);
   border: 1px solid var(--renk-kenarlik);
-  padding: 4px;
+  padding: 3px;
   border-radius: var(--ose-orta);
   z-index: 10;
 }
 
 .sahne-arac-sol {
-  left: var(--bosluk-3);
+  left: var(--bosluk-2);
 }
 
 .sahne-arac-sag {
-  right: var(--bosluk-3);
+  right: var(--bosluk-2);
 }
 
 .arac-dugme {
   background: transparent;
   color: var(--renk-yazi-ikincil);
   border: 1px solid transparent;
-  padding: 5px 10px;
+  padding: 4px 7px;
   border-radius: var(--ose-kucuk);
-  font-size: var(--yazi-kucuk);
+  font-size: 11.5px;
   font-family: inherit;
   cursor: pointer;
+  white-space: nowrap;
   transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 
@@ -596,6 +597,55 @@ body {
 }
 
 .bilgi-satiri .deger-kod {
+  font-family: var(--yazi-tipi-kod);
+  color: var(--renk-yazi-ana);
+  font-weight: 600;
+}
+
+.kareli-satir {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--bosluk-2);
+  align-items: center;
+}
+
+.belirsizlik-listesi {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--bosluk-2);
+}
+
+.belirsizlik-oge {
+  background: var(--renk-zemin-girdi);
+  border: 1px solid var(--renk-kenarlik);
+  border-radius: var(--ose-kucuk);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.belirsizlik-ust {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--bosluk-2);
+  font-size: var(--yazi-kucuk);
+  font-weight: 600;
+}
+
+.belirsizlik-alt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--renk-yazi-ikincil);
+}
+
+.belirsizlik-deger {
   font-family: var(--yazi-tipi-kod);
   color: var(--renk-yazi-ana);
   font-weight: 600;

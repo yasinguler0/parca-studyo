@@ -1,13 +1,9 @@
 /**
- * Parça Stüdyosu — Aşama 2 İstemci Kodu (Three.js 3D Görüntüleyici, Nokta Seçme, Ölçekleme)
- *
- * Temel ilkeler:
- * - Yüklenen OBJ modeli sahne merkezinde (0,0,0) ve (1,1,1) ölçekte sabit tutulur.
- *   Böylece tıklanan her 3D yüzey noktası doğrudan OBJ dosyasındaki gerçek ham koordinattır.
- * - Döndürme/kaydırma sürüklemeleri yanlışlıkla nokta koymasın diye yalnızca
- *   4 pikselden az hareket eden kısa tıklamalar nokta seçimi sayılır.
- * - Ölçülmeyen hiçbir değer kesin gösterilmez: yalnızca kullanıcının girdiği A-B mesafesi
- *   "Ölçüldü" (yeşil), taramadan türetilen tüm diğer değerler "Tahmin" (kırmızı) işaretlidir.
+ * Parça Stüdyosu — Aşama 2 İstemci Kodu
+ * - Otomatik zemin (kâğıt) temizlenmiş 3D modeli varsayılan olarak açar (istenirse tek tıkla kâğıtlı ham model gösterilir).
+ * - Henüz ölçek yoksa parçanın en uzun dış kenarına (A ↔ B) otomatik odaklanır.
+ * - Kareli kâğıt (örn. 5 mm) dokusundan ön-ölçek tahmini ("Tahmin" rozetiyle) veya kumpas ölçüsü ("Ölçüldü" rozetiyle) destekler.
+ * - Belirsizlik listesinde hangi ölçülerin kesin, hangilerinin tahmin kaldığını canlı gösterir.
  */
 
 import * as THREE from "three";
@@ -15,23 +11,22 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
 import { MTLLoader } from "three/addons/loaders/MTLLoader.js";
 
-// --- Uygulama Durumu ---
 const durum = {
   tarama: null,
-  aktifHedef: "A", // "A" | "B" | "C" | "D"
-  noktaA: null, // THREE.Vector3
-  noktaB: null, // THREE.Vector3
-  noktaC: null, // THREE.Vector3
-  noktaD: null, // THREE.Vector3
-  olcekKatsayisi: null, // 1 ham birim = kaç mm (kayıtlıysa)
-  kayitliGercekMm: null,
-  gorunumModu: "dokulu", // "dokulu" | "mat" | "tel"
+  kagitGizli: true,
+  aktifHedef: null, // null | "A" | "B" | "C" | "D"
+  noktaA: null,
+  noktaB: null,
+  noktaC: null,
+  noktaD: null,
+  olcekKatsayisi: null,
+  olcekDurumu: null, // null | "tahmin" | "olculdu"
+  gorunumModu: "dokulu",
   modelMerkezi: new THREE.Vector3(),
-  modelYaricapi: 0.5,
+  modelYaricapi: 0.25,
   yukluMeshler: [],
 };
 
-// --- DOM Elemanları ---
 const el = {
   kapsayici: document.getElementById("canvas-kapsayici"),
   etiketKatmani: document.getElementById("etiket-katmani"),
@@ -41,12 +36,13 @@ const el = {
   ustOlcekMetni: document.getElementById("ust-olcek-metni"),
   bilgiKose: document.getElementById("bilgi-kose"),
   bilgiUcgen: document.getElementById("bilgi-ucgen"),
+  bilgiZemin: document.getElementById("bilgi-zemin"),
   bilgiDurum: document.getElementById("bilgi-durum"),
   bildirim: document.getElementById("bildirim-kutusu"),
   abDurumRozeti: document.getElementById("ab-durum-rozeti"),
+  btnOtoAb: document.getElementById("btn-oto-ab"),
   btnHedefA: document.getElementById("btn-hedef-a"),
   btnHedefB: document.getElementById("btn-hedef-b"),
-  btnAbTemizle: document.getElementById("btn-ab-temizle"),
   degerNoktaA: document.getElementById("deger-nokta-a"),
   degerNoktaB: document.getElementById("deger-nokta-b"),
   degerHamMesafe: document.getElementById("deger-ham-mesafe"),
@@ -54,10 +50,13 @@ const el = {
   girdiAciklama: document.getElementById("girdi-aciklama"),
   btnOlcekKaydet: document.getElementById("btn-olcek-kaydet"),
   btnOlcekSifirla: document.getElementById("btn-olcek-sifirla"),
+  girdiKareMm: document.getElementById("girdi-kare-mm"),
+  btnKareliHesapla: document.getElementById("btn-kareli-hesapla"),
+  belirsizlikListesi: document.getElementById("belirsizlik-listesi"),
   btnHedefCd: document.getElementById("btn-hedef-cd"),
   btnCdTemizle: document.getElementById("btn-cd-temizle"),
   degerCdMesafe: document.getElementById("deger-cd-mesafe"),
-  degerZarf: document.getElementById("deger-zarf"),
+  btnKagitGizle: document.getElementById("btn-kagit-gizle"),
   btnIzgara: document.getElementById("btn-izgara"),
   btnKameraSifirla: document.getElementById("btn-kamera-sifirla"),
   btnKlasorAc: document.getElementById("btn-klasor-ac"),
@@ -68,14 +67,14 @@ const el = {
   calismaAlani: document.getElementById("calisma-alani"),
 };
 
-// --- Three.js Sahne Kurulumu ---
+// --- Three.js Sahnesi ---
 const sahne = new THREE.Scene();
 const sahneArkaplan =
   getComputedStyle(document.documentElement).getPropertyValue("--renk-sahne-arkaplan").trim() ||
   "#14171c";
 sahne.background = new THREE.Color(sahneArkaplan);
 
-const kamera = new THREE.PerspectiveCamera(42, 1, 0.001, 200);
+const kamera = new THREE.PerspectiveCamera(40, 1, 0.001, 200);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -86,8 +85,7 @@ kontroller.enableDamping = true;
 kontroller.dampingFactor = 0.08;
 kontroller.screenSpacePanning = true;
 
-// Dengeli 3 noktalı aydınlatma (hem dokulu hem mat görünümde girintileri net gösterir)
-sahne.add(new THREE.AmbientLight(0xffffff, 0.85));
+sahne.add(new THREE.AmbientLight(0xffffff, 0.9));
 const anaIsik = new THREE.DirectionalLight(0xffffff, 1.15);
 anaIsik.position.set(2, 4, 3);
 sahne.add(anaIsik);
@@ -102,12 +100,11 @@ sahne.add(isaretGrubu);
 
 const matGriMateryal = new THREE.MeshStandardMaterial({
   color: 0xb8c0cc,
-  roughness: 0.58,
+  roughness: 0.55,
   metalness: 0.08,
   side: THREE.DoubleSide,
 });
 
-// --- 3D İşaretçiler ve Kesikli Çizgiler ---
 function kureOlustur(renkHex) {
   const geo = new THREE.SphereGeometry(1, 24, 24);
   const mat = new THREE.MeshBasicMaterial({
@@ -146,7 +143,6 @@ function cizgiOlustur(renkHex) {
 const kureA = kureOlustur(0xf97316);
 const kureB = kureOlustur(0xf97316);
 const cizgiAB = cizgiOlustur(0xf97316);
-
 const kureC = kureOlustur(0x38bdf8);
 const kureD = kureOlustur(0x38bdf8);
 const cizgiCD = cizgiOlustur(0x38bdf8);
@@ -166,7 +162,6 @@ const etiketC = etiketOlustur("etiket-cd");
 const etiketD = etiketOlustur("etiket-cd");
 const etiketCD = etiketOlustur("etiket-cd etiket-orta");
 
-// --- Yardımcılar ---
 function bildirimGoster(metin, tur = "basari") {
   el.bildirim.textContent = metin;
   el.bildirim.className = `bildirim-kutusu ${
@@ -188,7 +183,6 @@ function koordinatMetni(v) {
   return `(${v.x.toFixed(3)}, ${v.y.toFixed(3)}, ${v.z.toFixed(3)})`;
 }
 
-// --- Boyutlandırma ---
 function boyutGuncelle() {
   const w = el.kapsayici.clientWidth;
   const h = el.kapsayici.clientHeight;
@@ -199,31 +193,28 @@ function boyutGuncelle() {
 }
 new ResizeObserver(boyutGuncelle).observe(el.kapsayici);
 
-// --- Kamera Konumlandırma ---
 function kamerayiKonumlandir(mod = "izometrik") {
   const m = durum.modelMerkezi;
-  const r = Math.max(durum.modelYaricapi, 0.05);
-  const uzaklik = r * 1.65;
+  const r = Math.max(durum.modelYaricapi, 0.04);
+  const uzaklik = r * 1.85;
 
   kamera.near = Math.max(r * 0.002, 0.0005);
-  kamera.far = Math.max(r * 40, 20);
+  kamera.far = Math.max(r * 50, 20);
   kamera.updateProjectionMatrix();
 
   kontroller.target.copy(m);
   if (mod === "ust") {
-    kamera.position.set(m.x, m.y + uzaklik * 1.25, m.z + 0.0001);
+    kamera.position.set(m.x, m.y + uzaklik * 1.35, m.z + 0.0001);
   } else if (mod === "on") {
-    kamera.position.set(m.x, m.y + r * 0.15, m.z + uzaklik * 1.25);
+    kamera.position.set(m.x, m.y + r * 0.2, m.z + uzaklik * 1.35);
   } else if (mod === "yan") {
-    kamera.position.set(m.x + uzaklik * 1.25, m.y + r * 0.15, m.z);
+    kamera.position.set(m.x + uzaklik * 1.35, m.y + r * 0.2, m.z);
   } else {
-    // İzometrik: kâğıt üzerindeki parçayı çapraz yukarıdan net gösterir
-    kamera.position.set(m.x + uzaklik * 0.85, m.y + uzaklik * 0.75, m.z + uzaklik * 0.85);
+    kamera.position.set(m.x + uzaklik * 0.9, m.y + uzaklik * 0.85, m.z + uzaklik * 0.9);
   }
   kontroller.update();
 }
 
-// --- Görünüm Modu (Dokulu / Mat Gölgeli / Tel Kafes) ---
 function gorunumModuUygula(mod) {
   durum.gorunumModu = mod;
   for (const mesh of durum.yukluMeshler) {
@@ -247,10 +238,9 @@ function gorunumModuUygula(mod) {
   });
 }
 
-// --- 3D Model Yükleme ---
-async function modeliSahneyeYukle(bilgi) {
+async function modeliSahneyeYukle(bilgi, kameraSifirla = true) {
   el.yuklemeKatmani.hidden = false;
-  el.yuklemeKatmani.textContent = "3D tarama modeli yükleniyor...";
+  el.yuklemeKatmani.textContent = "3D parça modeli yükleniyor...";
 
   if (yukluKokNesne) {
     sahne.remove(yukluKokNesne);
@@ -262,6 +252,9 @@ async function modeliSahneyeYukle(bilgi) {
   }
   durum.yukluMeshler = [];
 
+  const objUrl =
+    durum.kagitGizli && bilgi.zemin_temizlendi ? bilgi.temiz_obj_url : bilgi.ham_obj_url;
+
   const objYukleyici = new OBJLoader();
   if (bilgi.mtl_url) {
     const mtlYukleyici = new MTLLoader();
@@ -271,12 +264,11 @@ async function modeliSahneyeYukle(bilgi) {
     objYukleyici.setMaterials(materyaller);
   }
 
-  const nesne = await objYukleyici.loadAsync(bilgi.obj_url);
+  const nesne = await objYukleyici.loadAsync(objUrl);
   nesne.traverse((cocuk) => {
     if (cocuk.isMesh) {
       const duzelt = (mat) => {
         if (!mat) return;
-        // Apple Object Capture .mtl dosyasında Kd satırı olmadığı için doku kararmasın diye beyaz yapıyoruz
         if (mat.color) mat.color.setHex(0xffffff);
         if (mat.map) mat.map.colorSpace = THREE.SRGBColorSpace;
         mat.side = THREE.DoubleSide;
@@ -292,42 +284,35 @@ async function modeliSahneyeYukle(bilgi) {
   sahne.add(nesne);
   yukluKokNesne = nesne;
 
-  // Zarf ve merkez hesabı
   const kutu = new THREE.Box3().setFromObject(nesne);
   const boyut = new THREE.Vector3();
   kutu.getCenter(durum.modelMerkezi);
   kutu.getSize(boyut);
   durum.modelYaricapi = Math.max(boyut.x, boyut.y, boyut.z) * 0.5;
 
-  // Modelin hemen altına koyu referans ızgarası yerleştir
-  const izgaraBoyu = Math.max(durum.modelYaricapi * 3.2, 0.2);
+  const izgaraBoyu = Math.max(durum.modelYaricapi * 3.6, 0.15);
   zeminIzgarasi = new THREE.GridHelper(izgaraBoyu, 20, 0x3b4252, 0x232832);
   zeminIzgarasi.position.set(
     durum.modelMerkezi.x,
-    kutu.min.y - durum.modelYaricapi * 0.005,
+    kutu.min.y - durum.modelYaricapi * 0.01,
     durum.modelMerkezi.z
   );
   zeminIzgarasi.visible = el.btnIzgara.classList.contains("secili");
   sahne.add(zeminIzgarasi);
 
   gorunumModuUygula(durum.gorunumModu);
-  kamerayiKonumlandir("izometrik");
+  if (kameraSifirla) kamerayiKonumlandir("izometrik");
   el.yuklemeKatmani.hidden = true;
 }
 
-// --- İşaretçileri, Çizgileri ve Sağ Paneli Güncelle ---
 function hedefSec(hedef) {
   durum.aktifHedef = hedef;
   el.btnHedefA.classList.toggle("dugme-secili", hedef === "A");
   el.btnHedefB.classList.toggle("dugme-secili", hedef === "B");
   el.btnHedefCd.classList.toggle("dugme-kontrol-secili", hedef === "C" || hedef === "D");
-  if (hedef === "C") {
-    el.btnHedefCd.textContent = "C Seçiliyor...";
-  } else if (hedef === "D") {
-    el.btnHedefCd.textContent = "D Seçiliyor...";
-  } else {
-    el.btnHedefCd.textContent = "C ↔ D Ölç";
-  }
+  if (hedef === "C") el.btnHedefCd.textContent = "C Seçiliyor...";
+  else if (hedef === "D") el.btnHedefCd.textContent = "D Seçiliyor...";
+  else el.btnHedefCd.textContent = "C ↔ D Ölç";
 }
 
 function cizgiGuncelle(cizgi, p1, p2) {
@@ -335,16 +320,37 @@ function cizgiGuncelle(cizgi, p1, p2) {
     cizgi.visible = false;
     return;
   }
-  const olcek = Math.max(durum.modelYaricapi, 0.05);
+  const olcek = Math.max(durum.modelYaricapi, 0.04);
   cizgi.geometry.setFromPoints([p1, p2]);
-  cizgi.material.dashSize = olcek * 0.025;
-  cizgi.material.gapSize = olcek * 0.016;
+  cizgi.material.dashSize = olcek * 0.03;
+  cizgi.material.gapSize = olcek * 0.02;
   cizgi.computeLineDistances();
   cizgi.visible = true;
 }
 
+function belirsizlikleriCiz(liste) {
+  el.belirsizlikListesi.innerHTML = "";
+  if (!liste) return;
+  for (const oge of liste) {
+    const li = document.createElement("li");
+    li.className = "belirsizlik-oge";
+    const rozetSinif = oge.durum === "olculdu" ? "rozet-olculdu" : "rozet-tahmin";
+    li.innerHTML = `
+      <div class="belirsizlik-ust">
+        <span>${oge.ad}</span>
+        <span class="rozet ${rozetSinif}">${oge.etiket}</span>
+      </div>
+      <div class="belirsizlik-alt">
+        <span>Mevcut değer:</span>
+        <span class="belirsizlik-deger">${oge.deger}</span>
+      </div>
+    `;
+    el.belirsizlikListesi.appendChild(li);
+  }
+}
+
 function arayuzuGuncelle() {
-  const r = Math.max(durum.modelYaricapi * 0.013, 0.0015);
+  const r = Math.max(durum.modelYaricapi * 0.02, 0.0015);
   [
     [kureA, durum.noktaA],
     [kureB, durum.noktaB],
@@ -379,53 +385,58 @@ function arayuzuGuncelle() {
     girilenMm > 0
   );
 
-  // Üst rozet ve durum metinleri
-  if (durum.olcekKatsayisi) {
+  if (durum.olcekKatsayisi && durum.olcekDurumu === "olculdu") {
     el.ustOlcekRozeti.className = "rozet rozet-olculdu";
-    el.ustOlcekMetni.textContent = `Ölçeklendi • 1 birim = ${durum.olcekKatsayisi.toFixed(2)} mm`;
+    el.ustOlcekMetni.textContent = `Ölçüldü • 1 br = ${durum.olcekKatsayisi.toFixed(2)} mm`;
     el.abDurumRozeti.className = "rozet rozet-olculdu";
     el.abDurumRozeti.textContent = "Ölçüldü";
-    el.bilgiDurum.textContent = "Ölçeklendi";
+    el.bilgiDurum.textContent = "Kesin ölçekli";
+    el.btnOlcekSifirla.hidden = false;
+  } else if (durum.olcekKatsayisi && durum.olcekDurumu === "tahmin") {
+    el.ustOlcekRozeti.className = "rozet rozet-tahmin";
+    el.ustOlcekMetni.textContent = `Ön Ölçek (Tahmin) • 1 br ≈ ${durum.olcekKatsayisi.toFixed(2)} mm`;
+    el.abDurumRozeti.className = "rozet rozet-tahmin";
+    el.abDurumRozeti.textContent = "Tahmin (Doğrulayın)";
+    el.bilgiDurum.textContent = "Ön ölçek (Tahmin)";
     el.btnOlcekSifirla.hidden = false;
   } else {
     el.ustOlcekRozeti.className = "rozet rozet-tahmin";
     el.ustOlcekMetni.textContent = "Ölçeklenmedi (Ham birim)";
     el.abDurumRozeti.className = "rozet rozet-tahmin";
-    el.abDurumRozeti.textContent = "Ölçek bekleniyor";
+    el.abDurumRozeti.textContent = "Ölçü bekleniyor";
     el.bilgiDurum.textContent = "Ölçek bekleniyor";
     el.btnOlcekSifirla.hidden = true;
   }
 
-  // Kontrol ölçümü C-D
+  if (durum.tarama) {
+    const temizMi = durum.kagitGizli && durum.tarama.zemin_temizlendi;
+    el.bilgiKose.textContent = sayiBicimle(
+      temizMi ? durum.tarama.temiz_kose_sayisi : durum.tarama.ham_kose_sayisi
+    );
+    el.bilgiUcgen.textContent = sayiBicimle(
+      temizMi ? durum.tarama.temiz_ucgen_sayisi : durum.tarama.ham_ucgen_sayisi
+    );
+    el.bilgiZemin.textContent = !durum.tarama.zemin_temizlendi
+      ? "Yok"
+      : durum.kagitGizli
+      ? "Gizlendi"
+      : "Gösteriliyor";
+    el.btnKagitGizle.classList.toggle("secili", durum.kagitGizli);
+    el.btnKagitGizle.textContent = durum.kagitGizli ? "Kâğıt Temizlendi" : "Kâğıt Görünür";
+  }
+
   if (durum.noktaC && durum.noktaD) {
     const hamCD = durum.noktaC.distanceTo(durum.noktaD);
-    if (durum.olcekKatsayisi) {
-      const mmCD = hamCD * durum.olcekKatsayisi;
-      el.degerCdMesafe.textContent = `~${mmCD.toFixed(2)} mm (tahmin)`;
-    } else {
-      el.degerCdMesafe.textContent = `${hamCD.toFixed(4)} birim (ölçeksiz)`;
-    }
+    el.degerCdMesafe.textContent = durum.olcekKatsayisi
+      ? `~${(hamCD * durum.olcekKatsayisi).toFixed(2)} mm (tahmin)`
+      : `${hamCD.toFixed(4)} birim`;
   } else if (durum.noktaC) {
     el.degerCdMesafe.textContent = "D noktasına tıklayın...";
   } else {
     el.degerCdMesafe.textContent = "Seçilmedi";
   }
-
-  // Zarf boyutu
-  if (durum.tarama) {
-    const [bx, by, bz] = durum.tarama.ham_zarf.boyut;
-    if (durum.olcekKatsayisi) {
-      const k = durum.olcekKatsayisi;
-      el.degerZarf.textContent = `~${(bx * k).toFixed(1)} × ${(by * k).toFixed(1)} × ${(
-        bz * k
-      ).toFixed(1)} mm`;
-    } else {
-      el.degerZarf.textContent = `${bx.toFixed(3)} × ${by.toFixed(3)} × ${bz.toFixed(3)} birim`;
-    }
-  }
 }
 
-// --- 2D Yüzen Etiketlerin Her Karede 3D Konuma İzdüşümü ---
 const geciciVektor = new THREE.Vector3();
 function etiketKonumla(div, nokta3d, metin) {
   if (!nokta3d) {
@@ -439,10 +450,8 @@ function etiketKonumla(div, nokta3d, metin) {
   }
   const w = el.kapsayici.clientWidth;
   const h = el.kapsayici.clientHeight;
-  const x = (geciciVektor.x * 0.5 + 0.5) * w;
-  const y = (-geciciVektor.y * 0.5 + 0.5) * h;
-  div.style.left = `${x}px`;
-  div.style.top = `${y}px`;
+  div.style.left = `${(geciciVektor.x * 0.5 + 0.5) * w}px`;
+  div.style.top = `${(-geciciVektor.y * 0.5 + 0.5) * h}px`;
   div.textContent = metin;
   div.hidden = false;
 }
@@ -457,9 +466,12 @@ function etiketleriCiz() {
   if (durum.noktaA && durum.noktaB) {
     ortaAB.addVectors(durum.noktaA, durum.noktaB).multiplyScalar(0.5);
     const ham = durum.noktaA.distanceTo(durum.noktaB);
-    const metin = durum.olcekKatsayisi
-      ? `A ↔ B: ${(ham * durum.olcekKatsayisi).toFixed(2)} mm`
-      : `A ↔ B (${ham.toFixed(3)} br)`;
+    let metin = `A ↔ B (Bu uzunluğu ölçün)`;
+    if (durum.olcekKatsayisi && durum.olcekDurumu === "olculdu") {
+      metin = `A ↔ B: ${(ham * durum.olcekKatsayisi).toFixed(2)} mm`;
+    } else if (durum.olcekKatsayisi && durum.olcekDurumu === "tahmin") {
+      metin = `A ↔ B: ~${(ham * durum.olcekKatsayisi).toFixed(1)} mm (tahmin)`;
+    }
     etiketKonumla(etiketAB, ortaAB, metin);
   } else {
     etiketAB.hidden = true;
@@ -480,7 +492,7 @@ function etiketleriCiz() {
   }
 }
 
-// --- Raycasting (Model Üzerinde Tıklanan Noktayı Bulma) ---
+// --- Yüzeye Tıklama (Elle Düzeltme ve C-D Kontrolü) ---
 const raycaster = new THREE.Raycaster();
 const fareNDC = new THREE.Vector2();
 let basmaAni = null;
@@ -492,15 +504,12 @@ renderer.domElement.addEventListener("pointerdown", (e) => {
 
 renderer.domElement.addEventListener("pointerup", (e) => {
   if (e.button !== 0 || !basmaAni) return;
-  const dx = e.clientX - basmaAni.x;
-  const dy = e.clientY - basmaAni.y;
-  const mesafePx = Math.hypot(dx, dy);
+  const mesafePx = Math.hypot(e.clientX - basmaAni.x, e.clientY - basmaAni.y);
   const gecenMs = performance.now() - basmaAni.t;
   basmaAni = null;
 
-  // Kamera döndürme sürüklemesiyse nokta koyma
   if (mesafePx > 4 || gecenMs > 450) return;
-  if (durum.yukluMeshler.length === 0) return;
+  if (!durum.aktifHedef || durum.yukluMeshler.length === 0) return;
 
   const rect = renderer.domElement.getBoundingClientRect();
   fareNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -510,69 +519,61 @@ renderer.domElement.addEventListener("pointerup", (e) => {
   const kesisimler = raycaster.intersectObjects(durum.yukluMeshler, false);
   if (kesisimler.length === 0) return;
 
-  const secilenNokta = kesisimler[0].point.clone();
+  const p = kesisimler[0].point.clone();
   bildirimGizle();
 
   if (durum.aktifHedef === "A") {
-    durum.noktaA = secilenNokta;
-    // A seçilince kullanıcı yeni bir ölçüm yapıyor demektir; B henüz yoksa B'ye geç
-    if (!durum.noktaB) hedefSec("B");
+    durum.noktaA = p;
+    durum.olcekKatsayisi = null;
+    durum.olcekDurumu = null;
+    hedefSec("B");
   } else if (durum.aktifHedef === "B") {
-    durum.noktaB = secilenNokta;
+    durum.noktaB = p;
+    durum.olcekKatsayisi = null;
+    durum.olcekDurumu = null;
+    hedefSec(null);
   } else if (durum.aktifHedef === "C") {
-    durum.noktaC = secilenNokta;
+    durum.noktaC = p;
     durum.noktaD = null;
     hedefSec("D");
   } else if (durum.aktifHedef === "D") {
-    durum.noktaD = secilenNokta;
+    durum.noktaD = p;
     hedefSec("C");
-  }
-
-  // A veya B değiştiyse henüz kaydedilmemiş yeni referans durumuna geç
-  if (durum.aktifHedef === "A" || durum.aktifHedef === "B") {
-    if (
-      durum.tarama?.olcek &&
-      durum.noktaA &&
-      durum.noktaB
-    ) {
-      const k = durum.tarama.olcek;
-      const ayniMi =
-        durum.noktaA.distanceTo(new THREE.Vector3(...k.nokta_a)) < 1e-5 &&
-        durum.noktaB.distanceTo(new THREE.Vector3(...k.nokta_b)) < 1e-5;
-      if (!ayniMi) {
-        durum.olcekKatsayisi = null;
-      }
-    }
   }
 
   arayuzuGuncelle();
 });
 
-// --- Sunucu İletişimi ---
+function otomatikAbUygula() {
+  if (!durum.tarama?.onerilen_ab) return;
+  const o = durum.tarama.onerilen_ab;
+  durum.noktaA = new THREE.Vector3(...o.nokta_a);
+  durum.noktaB = new THREE.Vector3(...o.nokta_b);
+  el.girdiAciklama.value = o.aciklama;
+  hedefSec(null);
+}
+
 function sunucuVerisiniUygula(bilgi) {
   durum.tarama = bilgi;
   el.aktifDosyaBilgisi.textContent = `${bilgi.klasor_yolu} / ${bilgi.obj_dosyasi}`;
   el.girdiKlasorYolu.value = bilgi.klasor_yolu;
-  el.bilgiKose.textContent = sayiBicimle(bilgi.kose_sayisi);
-  el.bilgiUcgen.textContent = sayiBicimle(bilgi.ucgen_sayisi);
 
   if (bilgi.olcek) {
     durum.noktaA = new THREE.Vector3(...bilgi.olcek.nokta_a);
     durum.noktaB = new THREE.Vector3(...bilgi.olcek.nokta_b);
     durum.olcekKatsayisi = bilgi.olcek.olcek_katsayisi;
-    durum.kayitliGercekMm = bilgi.olcek.gercek_mesafe_mm;
+    durum.olcekDurumu = bilgi.olcek.durum || "olculdu";
     el.girdiGercekMm.value = bilgi.olcek.gercek_mesafe_mm;
     el.girdiAciklama.value = bilgi.olcek.aciklama || "";
-    hedefSec("A");
+    hedefSec(null);
   } else {
-    durum.noktaA = null;
-    durum.noktaB = null;
     durum.olcekKatsayisi = null;
-    durum.kayitliGercekMm = null;
+    durum.olcekDurumu = null;
     el.girdiGercekMm.value = "";
-    el.girdiAciklama.value = "";
-    hedefSec("A");
+    otomatikAbUygula();
   }
+
+  belirsizlikleriCiz(bilgi.belirsizlikler);
   arayuzuGuncelle();
 }
 
@@ -582,7 +583,8 @@ async function baslangicYukle() {
     const yanit = await fetch("/api/tarama");
     const veri = await yanit.json();
     if (!yanit.ok) throw new Error(veri.detail || "Tarama bilgisi alınamadı.");
-    await modeliSahneyeYukle(veri);
+    durum.tarama = veri;
+    await modeliSahneyeYukle(veri, true);
     sunucuVerisiniUygula(veri);
   } catch (err) {
     el.yuklemeKatmani.textContent = `Hata: ${err.message}`;
@@ -591,29 +593,31 @@ async function baslangicYukle() {
 }
 
 // --- Düğme Olayları ---
-el.btnHedefA.addEventListener("click", () => hedefSec("A"));
-el.btnHedefB.addEventListener("click", () => hedefSec("B"));
-
-el.btnAbTemizle.addEventListener("click", () => {
-  durum.noktaA = null;
-  durum.noktaB = null;
-  if (!durum.tarama?.olcek) durum.olcekKatsayisi = null;
-  hedefSec("A");
+el.btnOtoAb.addEventListener("click", () => {
+  otomatikAbUygula();
+  if (!durum.tarama?.olcek) {
+    durum.olcekKatsayisi = null;
+    durum.olcekDurumu = null;
+  }
   arayuzuGuncelle();
 });
 
+el.btnHedefA.addEventListener("click", () =>
+  hedefSec(durum.aktifHedef === "A" ? null : "A")
+);
+el.btnHedefB.addEventListener("click", () =>
+  hedefSec(durum.aktifHedef === "B" ? null : "B")
+);
+
 el.btnHedefCd.addEventListener("click", () => {
-  if (durum.aktifHedef === "C" || durum.aktifHedef === "D") {
-    hedefSec("A");
-  } else {
-    hedefSec("C");
-  }
+  if (durum.aktifHedef === "C" || durum.aktifHedef === "D") hedefSec(null);
+  else hedefSec("C");
 });
 
 el.btnCdTemizle.addEventListener("click", () => {
   durum.noktaC = null;
   durum.noktaD = null;
-  if (durum.aktifHedef === "C" || durum.aktifHedef === "D") hedefSec("A");
+  if (durum.aktifHedef === "C" || durum.aktifHedef === "D") hedefSec(null);
   arayuzuGuncelle();
 });
 
@@ -642,13 +646,39 @@ el.btnOlcekKaydet.addEventListener("click", async () => {
     const veri = await yanit.json();
     if (!yanit.ok) throw new Error(veri.detail || "Ölçek kaydedilemedi.");
     sunucuVerisiniUygula(veri);
+    bildirimGoster(`Kesin ölçek kaydedildi: A ↔ B = ${gercekMm.toFixed(2)} mm.`, "basari");
+  } catch (err) {
+    bildirimGoster(err.message, "hata");
+    arayuzuGuncelle();
+  }
+});
+
+el.btnKareliHesapla.addEventListener("click", async () => {
+  const kareMm = parseFloat(el.girdiKareMm.value);
+  if (!Number.isFinite(kareMm) || kareMm <= 0) {
+    bildirimGoster("Geçerli bir kare kenarı (mm) girin.", "hata");
+    return;
+  }
+  el.btnKareliHesapla.disabled = true;
+  el.btnKareliHesapla.textContent = "Analiz ediliyor...";
+  try {
+    const yanit = await fetch("/api/olcek/kareli-kagit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kare_mm: kareMm }),
+    });
+    const veri = await yanit.json();
+    if (!yanit.ok) throw new Error(veri.detail || "Kareli altlık analizi başarısız.");
+    sunucuVerisiniUygula(veri);
     bildirimGoster(
-      `Ölçek kaydedildi (olcek.json): A ↔ B = ${gercekMm.toFixed(2)} mm.`,
+      `Kareli altlıktan (${kareMm} mm) ön ölçek tahmin edildi: A ↔ B ≈ ${veri.olcek.gercek_mesafe_mm} mm. Kesinlik için kumpasla doğrulayın.`,
       "basari"
     );
   } catch (err) {
     bildirimGoster(err.message, "hata");
-    arayuzuGuncelle();
+  } finally {
+    el.btnKareliHesapla.disabled = false;
+    el.btnKareliHesapla.textContent = "Altlıktan Bul";
   }
 });
 
@@ -660,13 +690,19 @@ el.btnOlcekSifirla.addEventListener("click", async () => {
     durum.noktaC = null;
     durum.noktaD = null;
     sunucuVerisiniUygula(veri);
-    bildirimGoster("Kayıtlı ölçek sıfırlandı.", "basari");
+    bildirimGoster("Ölçek sıfırlandı; sistem otomatik A ↔ B önerisine döndü.", "basari");
   } catch (err) {
     bildirimGoster(err.message, "hata");
   }
 });
 
-// Kamera ve Görünüm araç çubukları
+el.btnKagitGizle.addEventListener("click", async () => {
+  if (!durum.tarama) return;
+  durum.kagitGizli = !durum.kagitGizli;
+  await modeliSahneyeYukle(durum.tarama, true);
+  arayuzuGuncelle();
+});
+
 document.querySelectorAll("[data-kamera]").forEach((btn) => {
   btn.addEventListener("click", () => kamerayiKonumlandir(btn.dataset.kamera));
 });
@@ -682,16 +718,13 @@ el.btnIzgara.addEventListener("click", () => {
   if (zeminIzgarasi) zeminIzgarasi.visible = yeni;
 });
 
-// Tarama klasörü seçme çubuğu
 function klasorCubuguAcKapat(acik) {
   el.klasorCubugu.hidden = !acik;
   el.calismaAlani.classList.toggle("klasor-acik", acik);
   boyutGuncelle();
 }
 
-el.btnKlasorAc.addEventListener("click", () => {
-  klasorCubuguAcKapat(el.klasorCubugu.hidden);
-});
+el.btnKlasorAc.addEventListener("click", () => klasorCubuguAcKapat(el.klasorCubugu.hidden));
 el.btnKlasorKapat.addEventListener("click", () => klasorCubuguAcKapat(false));
 
 el.btnKlasorYukle.addEventListener("click", async () => {
@@ -708,15 +741,14 @@ el.btnKlasorYukle.addEventListener("click", async () => {
     durum.noktaC = null;
     durum.noktaD = null;
     klasorCubuguAcKapat(false);
-    await modeliSahneyeYukle(veri);
+    await modeliSahneyeYukle(veri, true);
     sunucuVerisiniUygula(veri);
-    bildirimGoster(`Tarama yüklendi: ${veri.obj_dosyasi}`, "basari");
+    bildirimGoster(`Tarama analiz edildi ve yüklendi: ${veri.obj_dosyasi}`, "basari");
   } catch (err) {
     bildirimGoster(err.message, "hata");
   }
 });
 
-// --- Çizim Döngüsü ---
 function dongu() {
   requestAnimationFrame(dongu);
   kontroller.update();

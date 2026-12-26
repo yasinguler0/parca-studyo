@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Parça Stüdyosu — 3D Görüntüleyici ve Ölçekleme</title>
+  <title>Parça Stüdyosu — 3D Görüntüleyici ve Otomatik Ölçekleme</title>
   <link rel="stylesheet" href="/static/theme.css" />
   <link rel="stylesheet" href="/static/style.css" />
   <script type="importmap">
@@ -76,15 +76,16 @@
           <span class="adim-sol"><span class="adim-no">4</span> Ölçüm</span>
           <span class="asama-notu">Aşama 4</span>
         </li>
-        <li class="adim-oge pasif" title="Aşama 6'da eklenecek">
+        <li class="adim-oge pasif" title="Aşama 5'te eklenecek">
           <span class="adim-sol"><span class="adim-no">5</span> Dışa Aktar</span>
-          <span class="asama-notu">Aşama 6</span>
+          <span class="asama-notu">Aşama 5</span>
         </li>
       </ul>
 
       <div class="sol-alt-bilgi">
-        <div>Köşe sayısı: <strong id="bilgi-kose">-</strong></div>
-        <div>Üçgen sayısı: <strong id="bilgi-ucgen">-</strong></div>
+        <div>Parça köşesi: <strong id="bilgi-kose">-</strong></div>
+        <div>Parça üçgeni: <strong id="bilgi-ucgen">-</strong></div>
+        <div>Altlık kâğıdı: <strong id="bilgi-zemin">-</strong></div>
         <div>Durum: <strong id="bilgi-durum">Yükleniyor</strong></div>
       </div>
     </aside>
@@ -93,10 +94,10 @@
     <main class="orta-sahne-bolumu">
       <div class="sahne-baslik-satiri">
         <div>
-          <h1>Tarama Ağını İncele ve Ölçekle</h1>
-          <p>
-            Fiziksel parçada kumpas veya cetvelle ölçebildiğiniz iki noktayı (A ve B) 3D model
-            üzerinde işaretleyip gerçek milimetre değerini girin.
+          <h1>Otomatik Zemin Temizleme ve Ölçek Kalibrasyonu</h1>
+          <p id="sahne-yonerge">
+            Sistem altlık kâğıdını ayıklayıp en uzun dış kenarı (A ↔ B) otomatik işaretler; siz
+            yalnızca kumpas ölçüsünü girin veya kareli altlıktan ön ölçek hesaplatın.
           </p>
         </div>
       </div>
@@ -111,8 +112,16 @@
           <button type="button" class="arac-dugme" id="btn-kamera-sifirla">Ortala</button>
         </div>
 
-        <!-- Sağ üst görünüm modları -->
+        <!-- Sağ üst görünüm ve kâğıt gizleme -->
         <div class="sahne-arac-cubugu sahne-arac-sag" role="toolbar" aria-label="Görünüm modu">
+          <button
+            type="button"
+            class="arac-dugme secili"
+            id="btn-kagit-gizle"
+            title="Altlık kâğıdını gizle veya ham taramayı göster"
+          >
+            Kâğıt Temizlendi
+          </button>
           <button type="button" class="arac-dugme secili" data-gorunum="dokulu">Dokulu</button>
           <button type="button" class="arac-dugme" data-gorunum="mat">Mat Gölgeli</button>
           <button type="button" class="arac-dugme" data-gorunum="tel">Tel Kafes</button>
@@ -123,10 +132,10 @@
         <div id="etiket-katmani"></div>
 
         <div class="sahne-ipucu">
-          Sol sürükle: Döndür • Sağ sürükle: Kaydır • Tekerlek: Yakınlaştır • Tek tık: Nokta koy
+          Sol sürükle: Döndür • Sağ sürükle: Kaydır • Tekerlek: Yakınlaştır • İsterseniz tek tıkla A/B yerini değiştirebilirsiniz
         </div>
 
-        <div id="yukleme-katmani" class="yukleme-katmani">3D tarama modeli yükleniyor...</div>
+        <div id="yukleme-katmani" class="yukleme-katmani">3D parça analiz ediliyor...</div>
       </div>
     </main>
 
@@ -134,25 +143,26 @@
     <aside class="sag-panel">
       <div id="bildirim-kutusu" class="bildirim-kutusu" hidden></div>
 
-      <!-- 1. Referans Noktaları ve Ölçek Girişi -->
+      <!-- 1. Sistem Önerisi + Kumpas Ölçüsü -->
       <section class="panel-kart">
         <div class="kart-baslik">
-          <h2>1. Ölçek Referansı (A ↔ B)</h2>
+          <h2>1. Sistemin İstediği Ölçü (A ↔ B)</h2>
           <span id="ab-durum-rozeti" class="rozet rozet-tahmin">Bekleniyor</span>
         </div>
         <p class="yardimci-yazi">
-          Hangi noktayı yerleştireceğinizi seçip model üzerinde yüzeye tek tıklayın.
+          Sistem parçanın en uzun dış kenarını otomatik seçti. Kumpasla ölçüp girin (veya gerekirse
+          noktaları elle düzeltin).
         </p>
 
         <div class="nokta-secim-satiri">
-          <button type="button" id="btn-hedef-a" class="dugme dugme-kucuk dugme-secili">
-            A Seç
+          <button type="button" id="btn-oto-ab" class="dugme dugme-kucuk" title="En uzun dış kenarı otomatik seç">
+            Oto A↔B
+          </button>
+          <button type="button" id="btn-hedef-a" class="dugme dugme-kucuk">
+            Elle A
           </button>
           <button type="button" id="btn-hedef-b" class="dugme dugme-kucuk">
-            B Seç
-          </button>
-          <button type="button" id="btn-ab-temizle" class="dugme dugme-kucuk">
-            Temizle
+            Elle B
           </button>
         </div>
 
@@ -171,48 +181,76 @@
         </div>
 
         <div class="alan-grubu">
-          <label for="girdi-gercek-mm">Gerçek Mesafe (A ↔ B)</label>
+          <label for="girdi-gercek-mm">Kumpas / Cetvel Ölçüsü (A ↔ B)</label>
           <div class="girdi-satiri">
             <input
               id="girdi-gercek-mm"
               type="number"
               min="0.01"
               step="0.01"
-              placeholder="0.00"
+              placeholder="Örn: 72.00"
             />
             <span class="birim-eki">mm</span>
           </div>
         </div>
 
         <div class="alan-grubu">
-          <label for="girdi-aciklama">Nereyi ölçtünüz? (isteğe bağlı)</label>
+          <label for="girdi-aciklama">Ölçülen yer</label>
           <input
             id="girdi-aciklama"
             type="text"
             class="metin-girdi"
-            placeholder="Örn: Parça dış uzunluğu"
+            placeholder="Parça toplam dış uzunluğu"
           />
         </div>
 
         <button type="button" id="btn-olcek-kaydet" class="dugme dugme-ana" disabled>
-          Ölçeği Uygula ve Kaydet
+          Kesin Ölçü Olarak Kaydet
         </button>
         <button type="button" id="btn-olcek-sifirla" class="dugme dugme-kucuk" hidden>
           Kayıtlı Ölçeği Sıfırla
         </button>
       </section>
 
-      <!-- 2. Kontrol Ölçümü (Ölçeği başka bir kenar/delik üzerinde sınamak için) -->
+      <!-- 2. Kareli Kâğıt (5 mm) Otomatik Ön Ölçek -->
       <section class="panel-kart">
         <div class="kart-baslik">
-          <h2>2. Kontrol Ölçümü (C ↔ D)</h2>
+          <h2>2. Kareli Altlıktan Ön Ölçek</h2>
           <span class="rozet rozet-tahmin">Tahmin</span>
         </div>
         <p class="yardimci-yazi">
-          Ölçekledikten sonra başka iki noktaya tıklayarak tarama ağındaki tahmini mesafeyi kontrol
-          edebilirsiniz. Kesin ölçü değildir.
+          Çekimde kareli kâğıt kullandıysanız bir karenin kenarını girip dokudan otomatik ön ölçek
+          çıkarabilirsiniz (sonrasında kumpasla doğrulamanız önerilir).
         </p>
+        <div class="kareli-satir">
+          <div class="girdi-satiri">
+            <input id="girdi-kare-mm" type="number" min="1" max="50" step="0.5" value="5" />
+            <span class="birim-eki">mm / kare</span>
+          </div>
+          <button type="button" id="btn-kareli-hesapla" class="dugme dugme-kucuk">
+            Altlıktan Bul
+          </button>
+        </div>
+      </section>
 
+      <!-- 3. Belirsizlik / Varsayım Takip Listesi -->
+      <section class="panel-kart">
+        <div class="kart-baslik">
+          <h2>3. Ölçü ve Tahmin Durumu</h2>
+        </div>
+        <p class="yardimci-yazi">
+          Kırmızı satırlar henüz tahmin/varsayım aşamasındadır; Aşama 4'te sistem bunları tek tek
+          sorarak kesinleştirecektir.
+        </p>
+        <ul id="belirsizlik-listesi" class="belirsizlik-listesi"></ul>
+      </section>
+
+      <!-- 4. İsteğe Bağlı Kontrol Ölçümü -->
+      <section class="panel-kart">
+        <div class="kart-baslik">
+          <h2>Serbest Kontrol (C ↔ D)</h2>
+          <span class="rozet rozet-tahmin">Tahmin</span>
+        </div>
         <div class="nokta-secim-satiri">
           <button type="button" id="btn-hedef-cd" class="dugme dugme-kucuk">
             C ↔ D Ölç
@@ -221,26 +259,10 @@
             Temizle
           </button>
         </div>
-
         <div class="bilgi-satiri">
-          <span>C ↔ D tarama mesafesi:</span>
+          <span>C ↔ D mesafesi:</span>
           <span id="deger-cd-mesafe" class="deger-kod">Seçilmedi</span>
         </div>
-      </section>
-
-      <!-- 3. Tüm Tarama Zarfı -->
-      <section class="panel-kart">
-        <div class="kart-baslik">
-          <h2>Tarama Zarfı (Dış Kutu)</h2>
-          <span class="rozet rozet-tahmin">Tahmin</span>
-        </div>
-        <p class="yardimci-yazi">
-          Altlık kâğıdı dahil tüm tarama ağının kapladığı dış kutu boyutu:
-        </p>
-        <div class="bilgi-satiri">
-          <span>Genişlik × Yükseklik × Derinlik:</span>
-        </div>
-        <div id="deger-zarf" class="deger-kod" style="font-family: var(--yazi-tipi-kod)">-</div>
       </section>
     </aside>
   </div>
