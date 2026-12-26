@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Parça Stüdyosu — 3D Görüntüleyici ve Ölçekleme</title>
+  <link rel="stylesheet" href="/static/theme.css" />
+  <link rel="stylesheet" href="/static/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/static/vendor/three/build/three.module.js",
+        "three/addons/": "/static/vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- Üst Bilgi Çubuğu -->
+  <header class="ust-bar">
+    <div class="marka-grubu">
+      <div class="marka-ikon">3D</div>
+      <div class="marka-metin">
+        <div class="uygulama-adi">
+          PARÇA STÜDYOSU
+          <span class="gecici-etiket">Geçici Ad • Aşama 2</span>
+        </div>
+        <div id="aktif-dosya-bilgisi" class="aktif-dosya-yolu">Tarama yükleniyor...</div>
+      </div>
+    </div>
+
+    <div class="ust-sag-grup">
+      <div id="ust-olcek-rozeti" class="rozet rozet-tahmin">
+        <span class="rozet-nokta"></span>
+        <span id="ust-olcek-metni">Ölçeklenmedi (Ham birim)</span>
+      </div>
+      <button id="btn-klasor-ac" type="button" class="dugme dugme-kucuk">
+        Tarama Klasörü Seç
+      </button>
+    </div>
+  </header>
+
+  <!-- Başka bir yerel tarama klasörü açmak için çubuk -->
+  <div id="klasor-cubugu" class="klasor-cubugu" hidden>
+    <input
+      id="girdi-klasor-yolu"
+      type="text"
+      class="metin-girdi"
+      placeholder="parca-tarama çıktı klasörü yolu (örn: ~/Desktop/sonuc)"
+    />
+    <button id="btn-klasor-yukle" type="button" class="dugme dugme-ana dugme-kucuk">
+      Yükle
+    </button>
+    <button id="btn-klasor-kapat" type="button" class="dugme dugme-kucuk">
+      Vazgeç
+    </button>
+  </div>
+
+  <!-- Ana 3 Sütunlu Çalışma Alanı -->
+  <div id="calisma-alani" class="calisma-alani">
+    <!-- Sol: Adımlar -->
+    <aside class="sol-adimlar">
+      <ul class="adim-listesi" aria-label="İş akışı adımları">
+        <li class="adim-oge pasif" title="Aşama 3'te eklenecek">
+          <span class="adim-sol"><span class="adim-no">1</span> Fotoğraf</span>
+          <span class="asama-notu">Aşama 3</span>
+        </li>
+        <li class="adim-oge pasif" title="Aşama 3'te arayüze bağlanacak">
+          <span class="adim-sol"><span class="adim-no">2</span> Tarama</span>
+          <span class="asama-notu">Aşama 3</span>
+        </li>
+        <li class="adim-oge aktif" aria-current="step">
+          <span class="adim-sol"><span class="adim-no">3</span> Ölçek</span>
+        </li>
+        <li class="adim-oge pasif" title="Aşama 4'te eklenecek">
+          <span class="adim-sol"><span class="adim-no">4</span> Ölçüm</span>
+          <span class="asama-notu">Aşama 4</span>
+        </li>
+        <li class="adim-oge pasif" title="Aşama 6'da eklenecek">
+          <span class="adim-sol"><span class="adim-no">5</span> Dışa Aktar</span>
+          <span class="asama-notu">Aşama 6</span>
+        </li>
+      </ul>
+
+      <div class="sol-alt-bilgi">
+        <div>Köşe sayısı: <strong id="bilgi-kose">-</strong></div>
+        <div>Üçgen sayısı: <strong id="bilgi-ucgen">-</strong></div>
+        <div>Durum: <strong id="bilgi-durum">Yükleniyor</strong></div>
+      </div>
+    </aside>
+
+    <!-- Orta: 3D Sahne -->
+    <main class="orta-sahne-bolumu">
+      <div class="sahne-baslik-satiri">
+        <div>
+          <h1>Tarama Ağını İncele ve Ölçekle</h1>
+          <p>
+            Fiziksel parçada kumpas veya cetvelle ölçebildiğiniz iki noktayı (A ve B) 3D model
+            üzerinde işaretleyip gerçek milimetre değerini girin.
+          </p>
+        </div>
+      </div>
+
+      <div class="sahne-cerceve">
+        <!-- Sol üst kamera açıları -->
+        <div class="sahne-arac-cubugu sahne-arac-sol" role="toolbar" aria-label="Kamera açıları">
+          <button type="button" class="arac-dugme" data-kamera="izometrik">İzometrik</button>
+          <button type="button" class="arac-dugme" data-kamera="ust">Üst</button>
+          <button type="button" class="arac-dugme" data-kamera="on">Ön</button>
+          <button type="button" class="arac-dugme" data-kamera="yan">Yan</button>
+          <button type="button" class="arac-dugme" id="btn-kamera-sifirla">Ortala</button>
+        </div>
+
+        <!-- Sağ üst görünüm modları -->
+        <div class="sahne-arac-cubugu sahne-arac-sag" role="toolbar" aria-label="Görünüm modu">
+          <button type="button" class="arac-dugme secili" data-gorunum="dokulu">Dokulu</button>
+          <button type="button" class="arac-dugme" data-gorunum="mat">Mat Gölgeli</button>
+          <button type="button" class="arac-dugme" data-gorunum="tel">Tel Kafes</button>
+          <button type="button" class="arac-dugme secili" id="btn-izgara">Izgara</button>
+        </div>
+
+        <div id="canvas-kapsayici"></div>
+        <div id="etiket-katmani"></div>
+
+        <div class="sahne-ipucu">
+          Sol sürükle: Döndür • Sağ sürükle: Kaydır • Tekerlek: Yakınlaştır • Tek tık: Nokta koy
+        </div>
+
+        <div id="yukleme-katmani" class="yukleme-katmani">3D tarama modeli yükleniyor...</div>
+      </div>
+    </main>
+
+    <!-- Sağ: Ölçek Kalibrasyon Paneli -->
+    <aside class="sag-panel">
+      <div id="bildirim-kutusu" class="bildirim-kutusu" hidden></div>
+
+      <!-- 1. Referans Noktaları ve Ölçek Girişi -->
+      <section class="panel-kart">
+        <div class="kart-baslik">
+          <h2>1. Ölçek Referansı (A ↔ B)</h2>
+          <span id="ab-durum-rozeti" class="rozet rozet-tahmin">Bekleniyor</span>
+        </div>
+        <p class="yardimci-yazi">
+          Hangi noktayı yerleştireceğinizi seçip model üzerinde yüzeye tek tıklayın.
+        </p>
+
+        <div class="nokta-secim-satiri">
+          <button type="button" id="btn-hedef-a" class="dugme dugme-kucuk dugme-secili">
+            A Seç
+          </button>
+          <button type="button" id="btn-hedef-b" class="dugme dugme-kucuk">
+            B Seç
+          </button>
+          <button type="button" id="btn-ab-temizle" class="dugme dugme-kucuk">
+            Temizle
+          </button>
+        </div>
+
+        <div class="nokta-kutusu">
+          <span class="etiket">Nokta A</span>
+          <span id="deger-nokta-a" class="deger">Seçilmedi</span>
+        </div>
+        <div class="nokta-kutusu">
+          <span class="etiket">Nokta B</span>
+          <span id="deger-nokta-b" class="deger">Seçilmedi</span>
+        </div>
+
+        <div class="bilgi-satiri">
+          <span>Ham ağ mesafesi:</span>
+          <span id="deger-ham-mesafe" class="deger-kod">-</span>
+        </div>
+
+        <div class="alan-grubu">
+          <label for="girdi-gercek-mm">Gerçek Mesafe (A ↔ B)</label>
+          <div class="girdi-satiri">
+            <input
+              id="girdi-gercek-mm"
+              type="number"
+              min="0.01"
+              step="0.01"
+              placeholder="0.00"
+            />
+            <span class="birim-eki">mm</span>
+          </div>
+        </div>
+
+        <div class="alan-grubu">
+          <label for="girdi-aciklama">Nereyi ölçtünüz? (isteğe bağlı)</label>
+          <input
+            id="girdi-aciklama"
+            type="text"
+            class="metin-girdi"
+            placeholder="Örn: Parça dış uzunluğu"
+          />
+        </div>
+
+        <button type="button" id="btn-olcek-kaydet" class="dugme dugme-ana" disabled>
+          Ölçeği Uygula ve Kaydet
+        </button>
+        <button type="button" id="btn-olcek-sifirla" class="dugme dugme-kucuk" hidden>
+          Kayıtlı Ölçeği Sıfırla
+        </button>
+      </section>
+
+      <!-- 2. Kontrol Ölçümü (Ölçeği başka bir kenar/delik üzerinde sınamak için) -->
+      <section class="panel-kart">
+        <div class="kart-baslik">
+          <h2>2. Kontrol Ölçümü (C ↔ D)</h2>
+          <span class="rozet rozet-tahmin">Tahmin</span>
+        </div>
+        <p class="yardimci-yazi">
+          Ölçekledikten sonra başka iki noktaya tıklayarak tarama ağındaki tahmini mesafeyi kontrol
+          edebilirsiniz. Kesin ölçü değildir.
+        </p>
+
+        <div class="nokta-secim-satiri">
+          <button type="button" id="btn-hedef-cd" class="dugme dugme-kucuk">
+            C ↔ D Ölç
+          </button>
+          <button type="button" id="btn-cd-temizle" class="dugme dugme-kucuk">
+            Temizle
+          </button>
+        </div>
+
+        <div class="bilgi-satiri">
+          <span>C ↔ D tarama mesafesi:</span>
+          <span id="deger-cd-mesafe" class="deger-kod">Seçilmedi</span>
+        </div>
+      </section>
+
+      <!-- 3. Tüm Tarama Zarfı -->
+      <section class="panel-kart">
+        <div class="kart-baslik">
+          <h2>Tarama Zarfı (Dış Kutu)</h2>
+          <span class="rozet rozet-tahmin">Tahmin</span>
+        </div>
+        <p class="yardimci-yazi">
+          Altlık kâğıdı dahil tüm tarama ağının kapladığı dış kutu boyutu:
+        </p>
+        <div class="bilgi-satiri">
+          <span>Genişlik × Yükseklik × Derinlik:</span>
+        </div>
+        <div id="deger-zarf" class="deger-kod" style="font-family: var(--yazi-tipi-kod)">-</div>
+      </section>
+    </aside>
+  </div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

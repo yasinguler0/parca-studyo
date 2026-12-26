@@ -1,0 +1,75 @@
+/*
+ * TEK TEMA DOSYASI (theme.css)
+ * Uygulamanın tüm renkleri, yazı tipleri, kenar yuvarlatmaları ve boşlukları
+ * burada değişken olarak tanımlıdır. Görünümü değiştirmek için yalnız bu dosyayı
+ * düzenlemek yeterlidir.
+ */
+
+:root {
+  /* Uygulama arka plan katmanları (koyu tema) */
+  --renk-zemin-ana: #0d0f12;
+  --renk-zemin-panel: #15181d;
+  --renk-zemin-kart: #1b1f26;
+  --renk-zemin-girdi: #101318;
+  --renk-zemin-cam: rgba(21, 24, 29, 0.86);
+  --renk-sahne-arkaplan: #14171c;
+
+  /* Çizgiler ve kenarlıklar */
+  --renk-kenarlik: #282e38;
+  --renk-kenarlik-hafif: #20252e;
+  --renk-kenarlik-odak: #f97316;
+
+  /* Vurgu renkleri (turuncu ana vurgu) */
+  --renk-vurgu: #f97316;
+  --renk-vurgu-hover: #fb923c;
+  --renk-vurgu-yumusak: rgba(249, 115, 22, 0.14);
+  --renk-vurgu-kenar: rgba(249, 115, 22, 0.45);
+
+  /* Kontrol ölçümü (C-D ikincil işaretleyici rengi) */
+  --renk-kontrol: #38bdf8;
+  --renk-kontrol-yumusak: rgba(56, 189, 248, 0.15);
+
+  /* PLAN.md Madde 6 — Ölçü durum renkleri:
+     kırmızı = tahmin, yeşil = ölçüldü, sarı = ölçülemiyor / baskıyla denenecek */
+  --durum-tahmin: #ef4444;
+  --durum-tahmin-zemin: rgba(239, 68, 68, 0.14);
+  --durum-olculdu: #22c55e;
+  --durum-olculdu-zemin: rgba(34, 197, 94, 0.14);
+  --durum-deneme: #eab308;
+  --durum-deneme-zemin: rgba(234, 179, 8, 0.15);
+
+  /* Yazı renkleri */
+  --renk-yazi-ana: #f1f5f9;
+  --renk-yazi-ikincil: #94a3b8;
+  --renk-yazi-soluk: #64748b;
+  --renk-yazi-vurgu-ustu: #0b0d10;
+
+  /* Yazı tipleri */
+  --yazi-tipi-ana: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  --yazi-tipi-kod: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+
+  /* Yazı boyutları */
+  --yazi-kucuk: 12px;
+  --yazi-normal: 13.5px;
+  --yazi-orta: 15px;
+  --yazi-baslik: 17px;
+
+  /* Boşluklar (spacing) */
+  --bosluk-1: 4px;
+  --bosluk-2: 8px;
+  --bosluk-3: 12px;
+  --bosluk-4: 16px;
+  --bosluk-5: 20px;
+  --bosluk-6: 24px;
+
+  /* Düzen ölçüleri */
+  --ust-bar-yukseklik: 58px;
+  --sol-menu-genislik: 210px;
+  --sag-panel-genislik: 340px;
+
+  /* Köşe yuvarlatma ve gölge */
+  --ose-kucuk: 6px;
+  --ose-orta: 10px;
+  --ose-buyuk: 14px;
+  --golge-panel: 0 10px 28px rgba(0, 0, 0, 0.38);
+}

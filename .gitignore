@@ -1,0 +1,71 @@
+# --- API Anahtarları ve Gizli Dosyalar ---
+.env
+.env.*
+*.pem
+*.key
+*secret*
+*credentials*
+
+# --- Proje Verileri, Kullanıcı Klasörleri ve Oturumlar ---
+data/
+projeler/
+projects/
+ornek_sonuc/
+oturum.json
+olcek.json
+tarama_raporu.txt
+
+# --- Fotoğraflar ---
+*.heic
+*.HEIC
+*.heif
+*.HEIF
+*.jpg
+*.JPG
+*.jpeg
+*.JPEG
+*.png
+*.PNG
+*.tif
+*.TIF
+*.tiff
+*.TIFF
+*.webp
+*.WEBP
+
+# --- 3D Taramalar ve CAD Çıktıları ---
+*.obj
+*.OBJ
+*.mtl
+*.MTL
+*.usda
+*.usdc
+*.usdz
+*.stl
+*.STL
+*.step
+*.STEP
+*.stp
+*.STP
+*.ply
+*.PLY
+*.glb
+*.gltf
+
+# --- Derleme, Sanal Ortam ve Üçüncü Parti İndirmeler ---
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.build/
+.swiftpm/
+Package.resolved
+frontend/vendor/
+
+# --- macOS ve Editör Dosyaları ---
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.vscode/
+.idea/
