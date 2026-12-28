@@ -26,6 +26,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from backend.ai_servis import ai_durum, gemini_ile_analiz_et
+from backend.cad_motor import cad_model_uret
 from backend.geometri import (
     kaynak_obj_bul,
     kareli_kagit_olcegi_bul,
@@ -514,3 +516,135 @@ def cetvel_temizle(pid: str) -> dict:
     json_yaz(klasor / "cetvel.json", [])
     depo.dokun(pid)
     return {"cetvel": []}
+
+
+# ---------------------------------------------------------------- Aşama 4: AI Analiz ve CAD Taslak
+class AiAnalizIstegi(BaseModel):
+    ek_not: str = Field(default="", max_length=500)
+
+
+class ParametreGuncelleIstegi(BaseModel):
+    deger_mm: float = Field(..., gt=0)
+    durum: str = Field(default="olculdu")  # "olculdu" | "tahmin" | "deneme"
+
+
+class VarsayimKararIstegi(BaseModel):
+    karar: str = Field(..., pattern="^(evet|hayir|bekliyor)$")
+
+
+def _cad_taslak_yaniti(pid: str, taslak: Optional[dict]) -> dict:
+    durum = ai_durum()
+    if not taslak:
+        return {"ai": durum, "taslak": None}
+    cad_taban = f"/api/projeler/{pid}/cad-dosya/"
+    stl_ad = (taslak.get("cad_sonuc") or {}).get("stl_dosyasi")
+    step_ad = (taslak.get("cad_sonuc") or {}).get("step_dosyasi")
+    kopya = {
+        **taslak,
+        "stl_url": f"{cad_taban}{stl_ad}?t={quote(taslak.get('tarih', ''))}" if stl_ad else None,
+        "step_url": f"{cad_taban}{step_ad}" if step_ad else None,
+        "ozet_gorsel_url": f"{cad_taban}tarama_4aci.png?t={quote(taslak.get('tarih', ''))}",
+    }
+    return {"ai": durum, "taslak": kopya}
+
+
+@app.get("/api/ai/durum")
+def ai_durum_getir() -> dict:
+    return ai_durum()
+
+
+@app.get("/api/projeler/{pid}/cad")
+def cad_taslak_getir(pid: str) -> dict:
+    p = proje_yolu(pid)
+    taslak = json_oku(p / "cad" / "taslak.json", None)
+    return _cad_taslak_yaniti(pid, taslak)
+
+
+@app.post("/api/projeler/{pid}/cad/analiz")
+def cad_ai_analiz_baslat(pid: str, istek: AiAnalizIstegi) -> dict:
+    p = proje_yolu(pid)
+    tarama_dir = tarama_klasoru_gerekli(pid)
+    olcek = json_oku(tarama_dir / "olcek.json", None)
+    katsayi = olcek.get("olcek_katsayisi") if olcek else None
+    try:
+        taslak = gemini_ile_analiz_et(p, tarama_dir, katsayi, ek_not=istek.ek_not)
+    except RuntimeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"AI analizi sırasında hata oluştu: {e}")
+
+    json_yaz(p / "cad" / "taslak.json", taslak)
+    depo.dokun(pid)
+    return _cad_taslak_yaniti(pid, taslak)
+
+
+@app.patch("/api/projeler/{pid}/cad/parametre/{param_id}")
+def cad_parametre_guncelle(pid: str, param_id: str, istek: ParametreGuncelleIstegi) -> dict:
+    p = proje_yolu(pid)
+    taslak_yolu = p / "cad" / "taslak.json"
+    taslak = json_oku(taslak_yolu, None)
+    if not taslak:
+        raise HTTPException(status_code=404, detail="Önce AI taslak modeli oluşturun.")
+    if istek.durum not in {"olculdu", "tahmin", "deneme"}:
+        raise HTTPException(status_code=400, detail="Geçersiz ölçü durumu.")
+
+    bulundu = False
+    for oge in taslak.get("parametreler", []):
+        if oge["id"] == param_id:
+            oge["deger_mm"] = round(float(istek.deger_mm), 3)
+            oge["durum"] = istek.durum
+            bulundu = True
+            break
+    if not bulundu:
+        raise HTTPException(status_code=404, detail=f"Parametre bulunamadı: {param_id}")
+
+    param_sozluk = {o["id"]: float(o["deger_mm"]) for o in taslak["parametreler"]}
+    try:
+        cad_sonuc = cad_model_uret(taslak["build123d_kodu"], param_sozluk, p / "cad")
+    except RuntimeError as e:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Yeni ölçüyle 3D CAD modeli üretilemedi (geometri çakışması olabilir): {e}",
+        )
+
+    taslak["cad_sonuc"] = cad_sonuc
+    taslak["tarih"] = simdi_iso()
+    json_yaz(taslak_yolu, taslak)
+    depo.dokun(pid)
+    return _cad_taslak_yaniti(pid, taslak)
+
+
+@app.patch("/api/projeler/{pid}/cad/varsayim/{varsayim_id}")
+def cad_varsayim_karar(pid: str, varsayim_id: str, istek: VarsayimKararIstegi) -> dict:
+    p = proje_yolu(pid)
+    taslak_yolu = p / "cad" / "taslak.json"
+    taslak = json_oku(taslak_yolu, None)
+    if not taslak:
+        raise HTTPException(status_code=404, detail="Önce AI taslak modeli oluşturun.")
+    bulundu = False
+    for v in taslak.get("varsayimlar", []):
+        if v["id"] == varsayim_id:
+            v["karar"] = istek.karar
+            bulundu = True
+            break
+    if not bulundu:
+        raise HTTPException(status_code=404, detail=f"Varsayım bulunamadı: {varsayim_id}")
+    json_yaz(taslak_yolu, taslak)
+    depo.dokun(pid)
+    return _cad_taslak_yaniti(pid, taslak)
+
+
+@app.get("/api/projeler/{pid}/cad-dosya/{ad}")
+def cad_dosyasi_sun(pid: str, ad: str) -> FileResponse:
+    p = proje_yolu(pid)
+    cad_dir = p / "cad"
+    try:
+        ad = guvenli_dosya_adi(ad)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Geçersiz dosya adı.")
+    hedef = (cad_dir / ad).resolve()
+    if hedef.parent != cad_dir.resolve() or not hedef.is_file():
+        raise HTTPException(status_code=404, detail=f"CAD dosyası bulunamadı: {ad}")
+    if hedef.suffix.lower() not in {".stl", ".step", ".png", ".py"}:
+        raise HTTPException(status_code=403, detail="Bu dosya türüne izin verilmiyor.")
+    return FileResponse(hedef)

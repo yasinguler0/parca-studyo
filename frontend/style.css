@@ -1173,3 +1173,81 @@ a.adim-oge:not(.pasif):hover {
   gap: var(--bosluk-2);
   margin-top: var(--bosluk-2);
 }
+
+/* --- Aşama 4: Yan Yana Tarama / CAD Taslak ve Parametreler --- */
+.ai-ust-cubuk {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--bosluk-2);
+  margin: var(--bosluk-2) 0 var(--bosluk-3);
+}
+
+.ikili-sahne {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--bosluk-3);
+  flex: 1;
+  min-height: 0;
+}
+
+.mini-canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.sahne-etiket-kose {
+  position: absolute;
+  top: var(--bosluk-2);
+  left: var(--bosluk-2);
+  background: var(--renk-zemin-cam);
+  border: 1px solid var(--renk-kenarlik);
+  border-radius: var(--ose-kucuk);
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--renk-yazi-ana);
+  z-index: 10;
+  pointer-events: none;
+}
+
+.varsayim-oge,
+.param-oge {
+  background: var(--renk-zemin-girdi);
+  border: 1px solid var(--renk-kenarlik);
+  border-radius: var(--ose-kucuk);
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.varsayim-soru {
+  font-size: var(--yazi-kucuk);
+  font-weight: 600;
+}
+
+.varsayim-dugmeler {
+  display: flex;
+  gap: var(--bosluk-2);
+}
+
+.param-satir {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.kod-ozet-baslik {
+  cursor: pointer;
+  font-size: var(--yazi-kucuk);
+  font-weight: 600;
+  color: var(--renk-yazi-ikincil);
+}
+
+.ozet-gorsel-onizleme {
+  width: 100%;
+  border-radius: var(--ose-kucuk);
+  border: 1px solid var(--renk-kenarlik);
+  margin-top: var(--bosluk-2);
+}

@@ -10,6 +10,7 @@ import { AnaEkran } from "./ana-ekran.js";
 import { FotografAdimi } from "./fotograf-adimi.js";
 import { TaramaAdimi } from "./tarama-adimi.js";
 import { OlcekAdimi } from "./olcek-adimi.js";
+import { OlcumAdimi } from "./olcum-adimi.js";
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -42,6 +43,7 @@ const adimlar = {
   fotograf: new FotografAdimi(uygulama),
   tarama: new TaramaAdimi(uygulama),
   olcek: new OlcekAdimi(uygulama),
+  olcum: new OlcumAdimi(uygulama),
 };
 let aktifAdim = null;
 let rotaSayaci = 0;
@@ -66,7 +68,7 @@ function solPaneliCiz() {
   if (!p) return;
   el.adimBaglantilari.forEach((a) => {
     const adim = a.dataset.adim;
-    const kilitli = adim === "olcek" && !p.tarama_var;
+    const kilitli = (adim === "olcek" || adim === "olcum") && !p.tarama_var;
     const aktif = adim === uygulama.aktifAdimAdi;
     a.classList.toggle("aktif", aktif);
     a.classList.toggle("pasif", kilitli);
@@ -96,7 +98,7 @@ function adimiKapat() {
 async function rotayiCoz() {
   const sayac = ++rotaSayaci;
   const h = location.hash || "#/";
-  const m = h.match(/^#\/proje\/([a-z0-9-]+)(?:\/(fotograf|tarama|olcek))?$/);
+  const m = h.match(/^#\/proje\/([a-z0-9-]+)(?:\/(fotograf|tarama|olcek|olcum))?$/);
 
   if (!m) {
     adimiKapat();
@@ -122,7 +124,7 @@ async function rotayiCoz() {
   anaEkran.gizle();
   uygulama.proje = proje;
   let adim = m[2] || varsayilanAdim(proje);
-  if (adim === "olcek" && !proje.tarama_var) adim = varsayilanAdim(proje);
+  if ((adim === "olcek" || adim === "olcum") && !proje.tarama_var) adim = varsayilanAdim(proje);
   const hedef = `#/proje/${proje.id}/${adim}`;
   if (location.hash !== hedef) history.replaceState(null, "", hedef);
 

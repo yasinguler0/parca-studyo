@@ -7,7 +7,7 @@ if [ ! -d ".venv" ]; then
   echo "Python sanal ortamı hazırlanıyor..."
   /opt/homebrew/bin/python3.12 -m venv .venv
 fi
-if ! .venv/bin/python -c "import fastapi, uvicorn, multipart, numpy, PIL" 2>/dev/null; then
+if ! .venv/bin/python -c "import fastapi, uvicorn, multipart, numpy, PIL, build123d, google.genai, dotenv" 2>/dev/null; then
   .venv/bin/pip install -q -r backend/requirements.txt || echo "Uyarı: Python paketleri kontrol edilemedi (internet bağlantısını kontrol edin)."
 fi
 

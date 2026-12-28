@@ -66,10 +66,7 @@
         <a class="adim-oge" data-adim="fotograf"><span class="adim-sol"><span class="adim-no">1</span> Fotoğraf</span></a>
         <a class="adim-oge" data-adim="tarama"><span class="adim-sol"><span class="adim-no">2</span> Tarama</span></a>
         <a class="adim-oge" data-adim="olcek"><span class="adim-sol"><span class="adim-no">3</span> Ölçek</span></a>
-        <span class="adim-oge pasif" title="Aşama 5'te eklenecek">
-          <span class="adim-sol"><span class="adim-no">4</span> Ölçüm</span>
-          <span class="asama-notu">Aşama 5</span>
-        </span>
+        <a class="adim-oge" data-adim="olcum"><span class="adim-sol"><span class="adim-no">4</span> Ölçüm</span></a>
         <span class="adim-oge pasif" title="Aşama 6'da eklenecek">
           <span class="adim-sol"><span class="adim-no">5</span> Dışa Aktar</span>
           <span class="asama-notu">Aşama 6</span>
@@ -283,6 +280,77 @@
           <p class="yardimci-yazi">Kırmızı satırlar henüz tahmindir; ölçüm adımında sistem bunları tek tek sorarak kesinleştirecek.</p>
           <ul id="belirsizlik-listesi" class="belirsizlik-listesi"></ul>
         </section>
+      </aside>
+    </section>
+
+    <!-- ---------- 4. ÖLÇÜM VE AI CAD TASLAK ---------- -->
+    <section id="adim-olcum" class="adim-olcek-duzen" hidden>
+      <main class="orta-sahne-bolumu">
+        <div class="sahne-baslik-satiri">
+          <div>
+            <h1>4. AI Taslak ve Ölçüm (Yan Yana Karşılaştırma)</h1>
+            <p>Solda 3D tarama referansı, sağda Gemini + build123d ile üretilen pürüzsüz CAD taslağı.</p>
+          </div>
+          <span id="ai-durum-rozet" class="rozet rozet-notr">Kontrol ediliyor</span>
+        </div>
+
+        <div id="ai-anahtar-uyari" class="bildirim-kutusu bildirim-uyari" hidden></div>
+        <div id="olcum-bildirim" class="bildirim-kutusu" hidden></div>
+
+        <div class="ai-ust-cubuk">
+          <input
+            id="girdi-ai-not"
+            type="text"
+            class="metin-girdi"
+            placeholder="İsteğe bağlı ipucu (örn: 3 adet kademeli rulman yuvası, üst yüzey düz...)"
+          />
+          <button id="btn-ai-analiz" type="button" class="dugme dugme-ana">
+            AI ile Parçayı Analiz Et ve Taslak Üret
+          </button>
+        </div>
+
+        <div class="ikili-sahne">
+          <div class="sahne-cerceve">
+            <div class="sahne-etiket-kose">Tarama Ağı (Referans)</div>
+            <div id="olcum-sol-canvas" class="mini-canvas"></div>
+          </div>
+          <div class="sahne-cerceve">
+            <div class="sahne-etiket-kose">CAD Taslak (build123d)</div>
+            <div class="sahne-arac-cubugu sahne-arac-sag">
+              <button type="button" class="arac-dugme" id="btn-cad-tel">Tel Kafes</button>
+            </div>
+            <div id="olcum-sag-canvas" class="mini-canvas"></div>
+            <div id="olcum-sag-bos" class="yukleme-katmani">
+              Henüz CAD taslağı yok. Yukarıdan “AI ile Parçayı Analiz Et” düğmesine basın.
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <aside class="sag-panel">
+        <section id="ai-ozet-karti" class="panel-kart" hidden>
+          <div class="kart-baslik"><h2>Parça Özeti</h2></div>
+          <p id="ai-ozet-metin" class="yardimci-yazi"></p>
+          <div id="ai-ozet-boyut" class="deger-kod" style="font-size: 12px"></div>
+        </section>
+
+        <section id="ai-varsayim-karti" class="panel-kart" hidden>
+          <div class="kart-baslik"><h2>Varsayımlar (İsteğe Bağlı)</h2></div>
+          <p class="yardimci-yazi">Eşit olmayan özelliklerde “Hayır, ayrı ölçeceğim” deyin; tüm parametreler zaten bağımsızdır.</p>
+          <ul id="ai-varsayim-listesi" class="belirsizlik-listesi"></ul>
+        </section>
+
+        <section id="ai-param-karti" class="panel-kart" hidden>
+          <div class="kart-baslik"><h2>Bağımsız Parametreler</h2></div>
+          <p class="yardimci-yazi">Ölçtüğünüz her değerde sağdaki 3D CAD modeli yerelde anında güncellenir.</p>
+          <ul id="ai-param-listesi" class="belirsizlik-listesi"></ul>
+        </section>
+
+        <details id="ai-kod-karti" class="panel-kart" hidden>
+          <summary class="kod-ozet-baslik">Üretilen build123d Kodu ve 4 Açılı Görsel</summary>
+          <img id="ai-ozet-gorsel" class="ozet-gorsel-onizleme" alt="4 açılı tarama özeti" hidden />
+          <pre id="ai-kod-icerik" class="gunluk-kutusu"></pre>
+        </details>
       </aside>
     </section>
   </div>
