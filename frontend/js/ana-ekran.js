@@ -16,6 +16,7 @@ export class AnaEkran {
       modal: $("modal-yeni-parca"),
       form: $("form-yeni-parca"),
       girdiAd: $("girdi-proje-adi"),
+      girdiAciklama: $("girdi-proje-aciklama"),
       btnVazgec: $("btn-modal-vazgec"),
     };
     this.gorunur = false;
@@ -76,11 +77,15 @@ export class AnaEkran {
           ? `<img src="${p.kapak_url}" alt="" loading="lazy" />`
           : `<span class="kapak-yok">Fotoğraf yok</span>`;
         const rozet = DURUM_ROZETLERI[p.durum] || "rozet-notr";
+        const aciklamaSatiri = p.aciklama
+          ? `<p class="kart-aciklama" title="${kacis(p.aciklama)}">${kacis(p.aciklama)}</p>`
+          : "";
         return `
         <article class="proje-karti">
           <a class="kart-kapak" href="#/proje/${p.id}">${kapak}</a>
           <div class="kart-govde">
             <h3 class="kart-ad" title="${kacis(p.ad)}">${kacis(p.ad)}</h3>
+            ${aciklamaSatiri}
             <div><span class="rozet ${rozet}">${kacis(p.durum_metni)}</span></div>
             <div class="kart-meta">${p.foto_sayisi} fotoğraf • ${tarihMetni(p.guncelleme)}</div>
             <div class="kart-eylemler">
@@ -100,6 +105,7 @@ export class AnaEkran {
 
   modalAc() {
     this.el.girdiAd.value = "";
+    if (this.el.girdiAciklama) this.el.girdiAciklama.value = "";
     this.el.modal.hidden = false;
     this.el.girdiAd.focus();
   }
@@ -110,9 +116,10 @@ export class AnaEkran {
 
   async olustur() {
     const ad = this.el.girdiAd.value.trim();
+    const aciklama = (this.el.girdiAciklama?.value || "").trim();
     if (!ad) return;
     try {
-      const p = await istek("/api/projeler", { json: { ad } });
+      const p = await istek("/api/projeler", { json: { ad, aciklama } });
       this.modalKapat();
       location.hash = `#/proje/${p.id}/fotograf`;
     } catch (err) {

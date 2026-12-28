@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -237,6 +237,12 @@ def nokta_dogrula(*degerler: float) -> None:
 # ---------------------------------------------------------------- istek modelleri
 class ProjeIstegi(BaseModel):
     ad: str = Field(..., min_length=1, max_length=80)
+    aciklama: str = Field(default="", max_length=500)
+
+
+class ProjeGuncelleIstegi(BaseModel):
+    ad: Optional[str] = Field(default=None, max_length=80)
+    aciklama: Optional[str] = Field(default=None, max_length=500)
 
 
 class TaramaIstegi(BaseModel):
@@ -261,8 +267,17 @@ class CetvelIstegi(BaseModel):
     nokta_2: list[float] = Field(..., min_length=3, max_length=3)
 
 
-app = FastAPI(title="Parça Stüdyosu API", version="0.3.0")
+app = FastAPI(title="Parça Stüdyosu API", version="0.5.1")
 app.mount("/static", StaticFiles(directory=str(ARAYUZ_DIZIN)), name="static")
+
+
+@app.middleware("http")
+async def onbellek_kontrolu(istek_nesnesi: Request, sonraki):
+    yanit = await sonraki(istek_nesnesi)
+    yol = istek_nesnesi.url.path
+    if yol == "/" or (yol.startswith("/static/") and not yol.startswith("/static/vendor/")):
+        yanit.headers["Cache-Control"] = "no-cache"
+    return yanit
 
 
 @app.get("/")
@@ -280,7 +295,7 @@ def projeleri_listele() -> dict:
 
 @app.post("/api/projeler")
 def proje_olustur(istek: ProjeIstegi) -> dict:
-    pid = depo.olustur(istek.ad)
+    pid = depo.olustur(istek.ad, istek.aciklama)
     return ozet(pid)
 
 
@@ -290,9 +305,15 @@ def proje_getir(pid: str) -> dict:
 
 
 @app.patch("/api/projeler/{pid}")
-def proje_yeniden_adlandir(pid: str, istek: ProjeIstegi) -> dict:
+def proje_guncelle(pid: str, istek: ProjeGuncelleIstegi) -> dict:
     proje_yolu(pid)
-    depo.meta_guncelle(pid, ad=istek.ad.strip()[:80] or "Adsız parça")
+    guncellenecek: dict = {}
+    if istek.ad is not None:
+        guncellenecek["ad"] = istek.ad.strip()[:80] or "Adsız parça"
+    if istek.aciklama is not None:
+        guncellenecek["aciklama"] = istek.aciklama.strip()[:500]
+    if guncellenecek:
+        depo.meta_guncelle(pid, **guncellenecek)
     return ozet(pid)
 
 

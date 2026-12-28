@@ -859,6 +859,17 @@ a.adim-oge:not(.pasif):hover {
   text-overflow: ellipsis;
 }
 
+.kart-aciklama {
+  margin: 0;
+  font-size: var(--yazi-kucuk);
+  color: var(--renk-yazi-ikincil);
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .kart-meta {
   font-size: 11.5px;
   color: var(--renk-yazi-soluk);
@@ -1286,4 +1297,42 @@ a.adim-oge:not(.pasif):hover {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 6px;
+}
+
+.etiket-opsiyonel {
+  font-weight: 400;
+  color: var(--renk-yazi-soluk);
+  font-size: 11.5px;
+}
+
+.sol-aciklama-kutusu {
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--renk-kenarlik-hafif);
+  color: var(--renk-yazi-ana);
+  font-size: 11.5px;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.sol-aciklama-bos {
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--renk-kenarlik-hafif);
+  font-size: 11.5px;
+  color: var(--renk-yazi-soluk);
+}
+
+.baglanti-dugme {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--renk-vurgu);
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+  text-decoration: underline;
 }

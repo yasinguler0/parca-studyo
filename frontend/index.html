@@ -29,7 +29,7 @@
           <a href="#/">Projeler</a>
           <span id="ekmek-ayrac" class="ekmek-ayrac" hidden>/</span>
           <span id="ekmek-proje-adi" class="ekmek-proje" hidden></span>
-          <button id="btn-yeniden-adlandir" type="button" class="metin-dugme" hidden>Yeniden adlandır</button>
+          <button id="btn-yeniden-adlandir" type="button" class="metin-dugme" hidden>Ad / Açıklama Düzenle</button>
         </nav>
       </div>
     </div>
@@ -417,11 +417,52 @@
   <div id="modal-yeni-parca" class="modal-arka" hidden>
     <form id="form-yeni-parca" class="modal-kutu">
       <h2>Yeni Parça</h2>
-      <label for="girdi-proje-adi">Parça adı</label>
-      <input id="girdi-proje-adi" class="metin-girdi" maxlength="80" placeholder="Örn: Sol ayna bağlantı kapağı" required />
+      <div class="alan-grubu">
+        <label for="girdi-proje-adi">Parça adı</label>
+        <input id="girdi-proje-adi" class="metin-girdi" maxlength="80" placeholder="Örn: XMAX 2014-2017 sol torpido mandalı" required />
+      </div>
+      <div class="alan-grubu">
+        <label for="girdi-proje-aciklama">
+          Parça açıklaması / çalışma şekli <span class="etiket-opsiyonel">(AI bu bilgiyi kullanır)</span>
+        </label>
+        <textarea
+          id="girdi-proje-aciklama"
+          class="metin-girdi"
+          rows="3"
+          maxlength="500"
+          placeholder="Örn: İki yanda dönme pimi, uçta kilit tırnağı, altta yay yuvası olan plastik torpido mandalı"
+        ></textarea>
+      </div>
       <div class="modal-eylemler">
         <button type="button" id="btn-modal-vazgec" class="dugme">Vazgeç</button>
         <button type="submit" class="dugme dugme-ana">Oluştur</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Mevcut parça ad ve açıklama düzenleme penceresi -->
+  <div id="modal-proje-duzenle" class="modal-arka" hidden>
+    <form id="form-proje-duzenle" class="modal-kutu">
+      <h2>Parça Bilgilerini Düzenle</h2>
+      <div class="alan-grubu">
+        <label for="girdi-duzenle-adi">Parça adı</label>
+        <input id="girdi-duzenle-adi" class="metin-girdi" maxlength="80" required />
+      </div>
+      <div class="alan-grubu">
+        <label for="girdi-duzenle-aciklama">
+          Parça açıklaması / çalışma şekli <span class="etiket-opsiyonel">(AI analiz ve revizyonda okur)</span>
+        </label>
+        <textarea
+          id="girdi-duzenle-aciklama"
+          class="metin-girdi"
+          rows="3"
+          maxlength="500"
+          placeholder="Örn: Parçanın nereye oturduğu, delik/rulman/klips görevi veya önemli detaylar..."
+        ></textarea>
+      </div>
+      <div class="modal-eylemler">
+        <button type="button" id="btn-duzenle-vazgec" class="dugme">Vazgeç</button>
+        <button type="submit" class="dugme dugme-ana">Kaydet</button>
       </div>
     </form>
   </div>

@@ -510,18 +510,7 @@ export class OlcumAdimi {
 
     this.el.kodKarti.hidden = false;
     this.el.kodIcerik.textContent = this.taslak.build123d_kodu || "";
-    const bg = this.taslak.ai_baglam_ozeti;
-    if (bg) {
-      this.el.baglamOzeti.innerHTML =
-        `<div><strong>AI'ya gönderilen veriler:</strong> ` +
-        `Parça adı (${kacis(bg.parca_adi)}), ${bg.gonderilen_gercek_foto_sayisi} gerçek fotoğraf, ` +
-        `4 açılı tarama${bg.mevcut_cad_4aci_gorseli ? " + 4 açılı mevcut CAD" : ""}, ` +
-        `${bg.tespit_edilen_ust_oyuk_sayisi} üst oyuk / ${bg.tespit_edilen_alt_delik_sayisi} alt delik sayısal tablosu` +
-        `${bg.cetvel_olcumleri?.length ? `, Cetvel (${kacis(bg.cetvel_olcumleri.join(", "))})` : ""}, ` +
-        `Ekipmanlar (${kacis((bg.ekipmanlar || []).join(", "))}).</div>`;
-    } else {
-      this.el.baglamOzeti.textContent = "";
-    }
+    this._baglamOzetiniCiz();
     if (this.taslak.ozet_gorsel_url) {
       this.el.ozetGorsel.src = this.taslak.ozet_gorsel_url;
       this.el.ozetGorsel.hidden = false;
@@ -532,6 +521,34 @@ export class OlcumAdimi {
     } else {
       this.el.cadGorsel.hidden = true;
     }
+  }
+
+  projeBilgisiGuncellendi() {
+    if (this.taslak) this._baglamOzetiniCiz();
+  }
+
+  _baglamOzetiniCiz() {
+    const bg = this.taslak?.ai_baglam_ozeti;
+    if (!bg) {
+      this.el.baglamOzeti.textContent = "";
+      return;
+    }
+    const sonAciklama = (bg.parca_aciklamasi || "").trim();
+    const guncelAciklama = (this.uyg.proje?.aciklama || "").trim();
+    let aciklamaBilgisi = sonAciklama
+      ? `Parça açıklaması (“${kacis(sonAciklama)}”)`
+      : "Parça açıklaması (son analizde girilmemişti)";
+    if (guncelAciklama && guncelAciklama !== sonAciklama) {
+      aciklamaBilgisi += ` • Yeni açıklama hazır, sonraki AI çağrısında gönderilecek: “${kacis(guncelAciklama)}”`;
+    }
+    this.el.baglamOzeti.innerHTML =
+      `<div><strong>AI'ya gönderilen veriler:</strong> ` +
+      `Parça adı (${kacis(bg.parca_adi)}), ${aciklamaBilgisi}, ` +
+      `${bg.gonderilen_gercek_foto_sayisi} gerçek fotoğraf, ` +
+      `4 açılı tarama${bg.mevcut_cad_4aci_gorseli ? " + 4 açılı mevcut CAD" : ""}, ` +
+      `${bg.tespit_edilen_ust_oyuk_sayisi} üst oyuk / ${bg.tespit_edilen_alt_delik_sayisi} alt delik sayısal tablosu` +
+      `${bg.cetvel_olcumleri?.length ? `, Cetvel (${kacis(bg.cetvel_olcumleri.join(", "))})` : ""}, ` +
+      `Ekipmanlar (${kacis((bg.ekipmanlar || []).join(", "))}).</div>`;
   }
 
   async analizBaslat() {

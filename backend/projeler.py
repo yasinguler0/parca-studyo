@@ -105,8 +105,9 @@ class ProjeDeposu:
             if p.is_dir() and ID_DESENI.match(p.name) and (p / "proje.json").is_file()
         ]
 
-    def olustur(self, ad: str) -> str:
+    def olustur(self, ad: str, aciklama: str = "") -> str:
         ad = (ad or "").strip()[:80] or "Adsız parça"
+        aciklama_temiz = (aciklama or "").strip()[:500]
         pid = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}"
         p = self.kok / pid
         (p / "fotograflar").mkdir(parents=True)
@@ -114,7 +115,14 @@ class ProjeDeposu:
         an = simdi_iso()
         json_yaz(
             p / "proje.json",
-            {"id": pid, "ad": ad, "olusturma": an, "guncelleme": an, "son_tarama": None},
+            {
+                "id": pid,
+                "ad": ad,
+                "aciklama": aciklama_temiz,
+                "olusturma": an,
+                "guncelleme": an,
+                "son_tarama": None,
+            },
         )
         return pid
 
@@ -212,6 +220,7 @@ class ProjeDeposu:
         return {
             "id": pid,
             "ad": m.get("ad", pid),
+            "aciklama": m.get("aciklama", ""),
             "olusturma": m.get("olusturma"),
             "guncelleme": m.get("guncelleme"),
             "foto_sayisi": len(fotolar),

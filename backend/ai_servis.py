@@ -4,7 +4,7 @@ Parça Stüdyosu — Tam Bağlamlı Katmanlı Bulut AI Servisi (ai_servis.py)
 Sistemdeki 3 AI çağrısının tamamı (`gemini_ile_analiz_et`, `gemini_katman_revize` ve
 `build123d` otomatik hata onarımı) ortak bir bağlam paketi (`proje_ai_baglami_hazirla`)
 üzerinden beslenir:
-  1. Proje kimliği (parça adı) + hedef yazıcı/malzeme (Qidi Q2 + ASA)
+  1. Proje kimliği (parça adı + kullanıcının yazdığı parça açıklaması / çalışma şekli) + hedef yazıcı/malzeme (Qidi Q2 + ASA)
   2. Orijinal fotoğraflardan üretilmiş 1024px yüksek çözünürlüklü gerçek fotoğraflar (hem ilk analiz hem revizyonda!)
   3. 10 mm cetvel ızgaralı yoğun yüzey görünümleri (`tarama_4aci.png` ve revizyonda `cad_4aci.png`)
   4. Matematiksel 2.5B oyuk ve kademe analizi (boydan boya delikler + kademeli üst yuvalar + basamak derinliği)
@@ -173,13 +173,18 @@ def proje_ai_baglami_hazirla(
     """
     proje_meta = json_oku(proje_klasoru / "proje.json", {})
     parca_adi = proje_meta.get("ad") or proje_klasoru.name
+    parca_aciklamasi = (proje_meta.get("aciklama") or "").strip()
     olcek = json_oku(tarama_klasoru / "olcek.json", None)
     cetvel = json_oku(tarama_klasoru / "cetvel.json", [])
 
     satirlar = [
         f"PARÇA ADI: {parca_adi}",
-        "HEDEF ÜRETİM: Qidi Q2 3D yazıcı, ASA mühendislik filamenti.",
     ]
+    if parca_aciklamasi:
+        satirlar.append(f"PARÇA AÇIKLAMASI VE ÇALIŞMA ŞEKLİ (KULLANICI BİLGİSİ): {parca_aciklamasi}")
+    else:
+        satirlar.append("PARÇA AÇIKLAMASI VE ÇALIŞMA ŞEKLİ: (Kullanıcı ek açıklama girmedi)")
+    satirlar.append("HEDEF ÜRETİM: Qidi Q2 3D yazıcı, ASA mühendislik filamenti.")
 
     if olcek and katsayi:
         kesinlik = "KESİN KUMPAS/CETVEL ÖLÇÜSÜ" if olcek.get("durum") == "olculdu" else "KARELİ ALTLIK ÖN TAHMİNİ (±0.8 mm sapabilir)"
@@ -257,6 +262,7 @@ def proje_ai_baglami_hazirla(
 
     baglam_raporu = {
         "parca_adi": parca_adi,
+        "parca_aciklamasi": parca_aciklamasi,
         "gonderilen_gercek_foto_sayisi": foto_adedi,
         "tarama_4aci_gorseli": True,
         "mevcut_cad_4aci_gorseli": cad_gorsel_var,
@@ -338,7 +344,8 @@ Sen 3D baskı (Qidi Q2, ASA) ve tersine mühendislik uzmanı bir CAD mühendisis
 Modeli SIRALI ÖZELLİK KATMANLARI (Feature Tree) olarak kurar ve revize edersin.
 
 KESİN KURALLAR:
-1. GÖRSEL + SAYISAL VERİ BİRLEŞTİRME:
+1. GÖRSEL + SAYISAL + İŞLEVSEL VERİ BİRLEŞTİRME:
+   - Kullanıcı `PARÇA AÇIKLAMASI VE ÇALIŞMA ŞEKLİ` girdiyse (örn. hangi motosiklet/araç parçası olduğu, nereye oturduğu, pim/tırnak/rulman/yay yuvası gibi çalışma görevi), parçanın işlevini, kritik geçme yüzeylerini, katman kurgusunu ve kullanıcıya soracağın ölçü açıklamalarını bu bilgiye göre şekillendir.
    - Sana hem 10 mm kılavuz ızgaralı 4 açılı görüntüler, hem (varsa) gerçek fotoğraflar, hem de
      3B yükseklik haritasından otomatik ölçülmüş OYUK/DELİK TABLOSU verilir.
    - Delik merkezlerini ezbere `Boy/4, Boy/2, 3*Boy/4` diye BÖLME! Sayısal oyuk tablosundaki

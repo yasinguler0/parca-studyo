@@ -20,6 +20,11 @@ const el = {
   btnYenidenAdlandir: $("btn-yeniden-adlandir"),
   projeBilgi: $("proje-bilgi"),
   adimBaglantilari: document.querySelectorAll("[data-adim]"),
+  modalDuzenle: $("modal-proje-duzenle"),
+  formDuzenle: $("form-proje-duzenle"),
+  girdiDuzenleAd: $("girdi-duzenle-adi"),
+  girdiDuzenleAciklama: $("girdi-duzenle-aciklama"),
+  btnDuzenleVazgec: $("btn-duzenle-vazgec"),
 };
 
 const uygulama = {
@@ -82,7 +87,11 @@ function solPaneliCiz() {
       a.title = "";
     }
   });
+  const aciklamaHtml = p.aciklama
+    ? `<div class="sol-aciklama-kutusu" title="${kacis(p.aciklama)}">${kacis(p.aciklama)}</div>`
+    : `<div class="sol-aciklama-bos">Açıklama yok — <button type="button" class="baglanti-dugme" data-proje-duzenle>ekle (AI okur)</button></div>`;
   el.projeBilgi.innerHTML = `
+    ${aciklamaHtml}
     <div>Fotoğraf: <strong>${p.foto_sayisi}</strong></div>
     <div>3D tarama: <strong>${p.tarama_var ? "Var" : "Yok"}</strong></div>
     <div>Durum: <strong>${kacis(p.durum_metni)}</strong></div>
@@ -137,15 +146,49 @@ async function rotayiCoz() {
   await aktifAdim.goster(proje);
 }
 
-el.btnYenidenAdlandir.addEventListener("click", async () => {
+function duzenleModalAc() {
   const p = uygulama.proje;
   if (!p) return;
-  const yeni = prompt("Yeni parça adı:", p.ad);
-  if (yeni === null || !yeni.trim() || yeni.trim() === p.ad) return;
+  el.girdiDuzenleAd.value = p.ad || "";
+  el.girdiDuzenleAciklama.value = p.aciklama || "";
+  el.modalDuzenle.hidden = false;
+  el.girdiDuzenleAciklama.focus();
+}
+
+function duzenleModalKapat() {
+  el.modalDuzenle.hidden = true;
+}
+
+el.btnYenidenAdlandir.addEventListener("click", duzenleModalAc);
+el.projeBilgi.addEventListener("click", (e) => {
+  if (e.target.closest("[data-proje-duzenle]")) duzenleModalAc();
+});
+el.btnDuzenleVazgec.addEventListener("click", duzenleModalKapat);
+el.modalDuzenle.addEventListener("click", (e) => {
+  if (e.target === el.modalDuzenle) duzenleModalKapat();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !el.modalDuzenle.hidden) duzenleModalKapat();
+});
+
+el.formDuzenle.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const p = uygulama.proje;
+  if (!p) return;
+  const yeniAd = el.girdiDuzenleAd.value.trim();
+  const yeniAciklama = el.girdiDuzenleAciklama.value.trim();
+  if (!yeniAd) return;
   try {
-    uygulama.proje = await istek(`/api/projeler/${p.id}`, { method: "PATCH", json: { ad: yeni.trim() } });
+    uygulama.proje = await istek(`/api/projeler/${p.id}`, {
+      method: "PATCH",
+      json: { ad: yeniAd, aciklama: yeniAciklama },
+    });
+    duzenleModalKapat();
     basligiCiz();
     solPaneliCiz();
+    if (aktifAdim && typeof aktifAdim.projeBilgisiGuncellendi === "function") {
+      aktifAdim.projeBilgisiGuncellendi(uygulama.proje);
+    }
   } catch (err) {
     alert(err.message);
   }
