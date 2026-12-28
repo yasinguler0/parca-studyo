@@ -1281,3 +1281,9 @@ a.adim-oge:not(.pasif):hover {
   gap: 6px;
   margin-top: 8px;
 }
+
+.ikili-gorsel-onizleme {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}

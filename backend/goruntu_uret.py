@@ -1,17 +1,20 @@
 """
-Parça Stüdyosu — 3D Taramadan ve Mevcut CAD Modelinden 10 mm Izgaralı 4 Açılı Görüntü Üretici
+Parça Stüdyosu — Alan-Ağırlıklı 4 Açılı Görüntü Üretici ve 2.5B Oyuk/Kademe Analizcisi (goruntu_uret.py)
 
-1. `cok_acili_ozet_uret`: Temizlenmiş 3D taramayı (Üst, İzometrik, Ön, Yan) çizer.
-2. `stl_cok_acili_ozet_uret`: Mevcut `taslak.stl` CAD modelini aynı 4 açıyla çizer.
-   Böylece revizyon sırasında AI hem gerçek taramayı hem kendi ürettiği mevcut CAD'i
-   yan yana görüp (ör. birbirine giren rulman yuvalarını) doğrudan tespit eder.
-3. Eksenlerde yanıltıcı çeyrek bölmeler (18.2, 36.5...) yerine tam yuvarlak milimetre
-   cetveli ve kılavuz ızgara çizgileri (5 / 10 / 20 mm) kullanılır.
+1. Üçgen alan-ağırlıklı yoğun yüzey örnekleme (~42.000 nokta):
+   Hem `tarama_4aci.png` hem `cad_4aci.png` üzerinde dolu yüzeyler kesintisiz, delikler net boşluk görünür.
+2. 2.5B Yükseklik Haritası (Heightmap) Oyuk ve Kademe Analizi (`oyuk_analizi`):
+   Fotogrametri ağları içi boş kabuk (shell) olduğu için yatay kesit yerine üstten `Z_max(x, y)`
+   yükseklik haritası kullanılır:
+   - Hiç yüzey bulunmayan (`Z_max < 0`) kapalı iç bölgeler -> Boydan boya alt delikler (`boydan_boya_delikler`)
+   - Üst yüzeyden aşağıda (`Z_max < Z_tepe - 1.2 mm`) kalan kapalı iç bölgeler -> Üst yüzey oyukları /
+     kademeli yuvalar (`ust_yuzey_oyuklari`) + basamak derinliği (`basamak_derinlik_mm`).
 """
 
 from __future__ import annotations
 
-import math
+from collections import deque
+import struct
 from pathlib import Path
 from typing import Optional
 
@@ -37,6 +40,113 @@ def _uygun_adim(uzunluk: float) -> float:
         if uzunluk / a <= 9:
             return a
     return round(uzunluk / 6.0, 1)
+
+
+def _ucgenlerden_yogun_ornekle(ucgen_koseleri: np.ndarray, hedef_nokta: int = 42000) -> np.ndarray:
+    if len(ucgen_koseleri) == 0:
+        return np.zeros((0, 3), dtype=np.float64)
+    v0 = ucgen_koseleri[:, 0, :]
+    v1 = ucgen_koseleri[:, 1, :]
+    v2 = ucgen_koseleri[:, 2, :]
+    alanlar = 0.5 * np.linalg.norm(np.cross(v1 - v0, v2 - v0), axis=1)
+    toplam_alan = float(alanlar.sum())
+    if toplam_alan <= 1e-12:
+        return ucgen_koseleri.reshape(-1, 3)
+
+    olasilik = alanlar / toplam_alan
+    rng = np.random.default_rng(17)
+    secilen_idx = rng.choice(len(ucgen_koseleri), size=hedef_nokta, replace=True, p=olasilik)
+    r1 = np.sqrt(rng.random((hedef_nokta, 1)))
+    r2 = rng.random((hedef_nokta, 1))
+    return (
+        (1.0 - r1) * v0[secilen_idx]
+        + r1 * (1.0 - r2) * v1[secilen_idx]
+        + r1 * r2 * v2[secilen_idx]
+    )
+
+
+def _yukseklik_haritasi_oyuk_analizi(X_mm: np.ndarray, Y_mm: np.ndarray, Z_mm: np.ndarray) -> dict:
+    """Üstten Z_max(x, y) haritasıyla boydan boya delikleri ve kademeli üst yuvaları çıkarır."""
+    x0 = X_mm - float(X_mm.min())
+    y0 = Y_mm - 0.5 * float(Y_mm.max() + Y_mm.min())
+    z0 = Z_mm - float(Z_mm.min())
+
+    boy = float(x0.max())
+    en = float(np.ptp(y0))
+    z_tepe = float(np.percentile(z0, 97))
+    if boy < 2.0 or en < 2.0 or z_tepe < 0.5:
+        return {"ust_yuzey_oyuklari": [], "boydan_boya_delikler": []}
+
+    huc = max(min(boy, en) / 48.0, 0.55)
+    gw = int(np.ceil(boy / huc)) + 5
+    gh = int(np.ceil(en / huc)) + 5
+    z_grid = np.full((gh, gw), -1.0, dtype=np.float64)
+
+    ix = np.clip((x0 / huc).astype(np.int32) + 2, 0, gw - 1)
+    iy = np.clip(((y0 + en * 0.5) / huc).astype(np.int32) + 2, 0, gh - 1)
+    np.maximum.at(z_grid, (iy, ix), z0)
+
+    def kapali_ic_bolgeler(dolu_maske: np.ndarray, derinlik_hesapla: bool) -> list[dict]:
+        dis = np.zeros_like(dolu_maske)
+        kuyruk: deque[tuple[int, int]] = deque()
+        for x in range(gw):
+            for y in (0, gh - 1):
+                if not dolu_maske[y, x] and not dis[y, x]:
+                    dis[y, x] = True
+                    kuyruk.append((y, x))
+        for y in range(gh):
+            for x in (0, gw - 1):
+                if not dolu_maske[y, x] and not dis[y, x]:
+                    dis[y, x] = True
+                    kuyruk.append((y, x))
+        while kuyruk:
+            cy, cx = kuyruk.popleft()
+            for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
+                if 0 <= ny < gh and 0 <= nx < gw and not dolu_maske[ny, nx] and not dis[ny, nx]:
+                    dis[ny, nx] = True
+                    kuyruk.append((ny, nx))
+
+        ic = (~dolu_maske) & (~dis)
+        ziyaret = np.zeros_like(ic)
+        sonuclar: list[dict] = []
+        for y in range(gh):
+            for x in range(gw):
+                if not ic[y, x] or ziyaret[y, x]:
+                    continue
+                qq: deque[tuple[int, int]] = deque([(y, x)])
+                ziyaret[y, x] = True
+                hucreler: list[tuple[int, int]] = []
+                while qq:
+                    vy, vx = qq.popleft()
+                    hucreler.append((vy, vx))
+                    for ny, nx in ((vy - 1, vx), (vy + 1, vx), (vy, vx - 1), (vy, vx + 1)):
+                        if 0 <= ny < gh and 0 <= nx < gw and ic[ny, nx] and not ziyaret[ny, nx]:
+                            ziyaret[ny, nx] = True
+                            qq.append((ny, nx))
+                alan = len(hucreler) * (huc ** 2)
+                if alan < 5.0:
+                    continue
+                hy = np.array([c[0] for c in hucreler], dtype=np.int32)
+                hx = np.array([c[1] for c in hucreler], dtype=np.int32)
+                kayit = {
+                    "sol_kenardan_x_mm": round(float((hx.mean() - 2 + 0.5) * huc), 1),
+                    "merkez_y_mm": round(float((hy.mean() - 2 + 0.5) * huc - en * 0.5), 1),
+                    "yaklasik_cap_mm": round(float(2.0 * np.sqrt(alan / np.pi)), 1),
+                }
+                if derinlik_hesapla:
+                    zs = z_grid[hy, hx]
+                    raf = zs[(zs > 0.2) & (zs < z_tepe - 1.0)]
+                    if len(raf) >= 12:
+                        kayit["basamak_derinlik_mm"] = round(z_tepe - float(np.median(raf)), 1)
+                sonuclar.append(kayit)
+        sonuclar.sort(key=lambda r: r["sol_kenardan_x_mm"])
+        return sonuclar
+
+    ust_esik = max(z_tepe - max(1.2, z_tepe * 0.18), 0.5)
+    return {
+        "ust_yuzey_oyuklari": kapali_ic_bolgeler(z_grid >= ust_esik, derinlik_hesapla=True),
+        "boydan_boya_delikler": kapali_ic_bolgeler(z_grid >= 0.0, derinlik_hesapla=False),
+    }
 
 
 def _panel_ciz(
@@ -73,19 +183,18 @@ def _panel_ciz(
     ofset_y = kenar_ust + (ic_h - dv * s) * 0.5
     alt_y_sifir = kenar_ust + ic_h - (ofset_y - kenar_ust)
 
-    # Önce tam milimetre kılavuz ızgara çizgilerini arka plana çiz
     adim_x = _uygun_adim(du)
     val = 0.0
     while val <= du + 1e-6:
         x_pos = int(ofset_x + val * s)
-        draw.line([(x_pos, kenar_ust), (x_pos, yukseklik - kenar_alt)], fill=(34, 40, 50))
+        draw.line([(x_pos, kenar_ust), (x_pos, yukseklik - kenar_alt)], fill=(36, 42, 54))
         val += adim_x
 
     adim_y = _uygun_adim(dv)
     val = 0.0
     while val <= dv + 1e-6:
         y_pos = int(alt_y_sifir - val * s)
-        draw.line([(kenar_sol, y_pos), (genislik - kenar_sag, y_pos)], fill=(34, 40, 50))
+        draw.line([(kenar_sol, y_pos), (genislik - kenar_sag, y_pos)], fill=(36, 42, 54))
         val += adim_y
 
     px = np.clip((ofset_x + ux * s).astype(np.int32), kenar_sol, genislik - kenar_sag - 1)
@@ -113,7 +222,6 @@ def _panel_ciz(
     )
     draw.text((kenar_sol, 10), f"{baslik}  ({du:.1f} x {dv:.1f} {birim})", fill=(241, 245, 249))
 
-    # Yuvarlak milimetre eksen etiketleri (0, 10, 20, ...)
     val = 0.0
     while val <= du + 1e-6:
         x_pos = int(ofset_x + val * s)
@@ -136,7 +244,14 @@ def _panel_ciz(
     return img
 
 
-def _dortlu_birlestir(X: np.ndarray, Y: np.ndarray, Z: np.ndarray, etiket_onek: str, katsayi: Optional[float], cikti_yolu: Path) -> None:
+def _dortlu_birlestir(
+    X: np.ndarray,
+    Y: np.ndarray,
+    Z: np.ndarray,
+    etiket_onek: str,
+    katsayi: Optional[float],
+    cikti_yolu: Path,
+) -> None:
     p_ust = _panel_ciz(X, Y, Z, f"{etiket_onek} - UST (X-Y)", "X", "Y", katsayi)
     p_on = _panel_ciz(X, Z, -Y, f"{etiket_onek} - ON (X-Z)", "X", "Z", katsayi)
     p_yan = _panel_ciz(Y, Z, X, f"{etiket_onek} - YAN (Y-Z)", "Y", "Z", katsayi)
@@ -161,6 +276,11 @@ def cok_acili_ozet_uret(tarama_klasoru: Path, katsayi: Optional[float], cikti_yo
     temiz_obj = tarama_klasoru / analiz["temiz_obj"]
     veri = _obj_ayristir(temiz_obj)
     V = veri["V"]
+    if len(veri["ucgenler"]) > 0:
+        FV = np.array([[k[0] for k in u[1]] for u in veri["ucgenler"]], dtype=np.int32)
+        pts = _ucgenlerden_yogun_ornekle(V[FV], hedef_nokta=42000)
+    else:
+        pts = V
 
     zd = analiz["zemin_duzlemi"]
     merkez = np.array(zd["merkez"], dtype=np.float64)
@@ -168,21 +288,28 @@ def cok_acili_ozet_uret(tarama_klasoru: Path, katsayi: Optional[float], cikti_yo
     e1 = np.array(zd["e1"], dtype=np.float64)
     e2 = np.array(zd["e2"], dtype=np.float64)
 
-    U = (V - merkez) @ e1
-    W = (V - merkez) @ e2
-    H = (V - merkez) @ normal
+    U = (pts - merkez) @ e1
+    W = (pts - merkez) @ e2
+    H = (pts - merkez) @ normal
 
-    en_iyi = None
+    U_v = (V - merkez) @ e1
+    W_v = (V - merkez) @ e2
+    en_iyi_derece = 0
+    en_iyi_alan = float("inf")
     for derece in range(180):
         aci = np.radians(derece)
         ca, sa = float(np.cos(aci)), float(np.sin(aci))
-        ru = U * ca + W * sa
-        rw = -U * sa + W * ca
+        ru = U_v * ca + W_v * sa
+        rw = -U_v * sa + W_v * ca
         alan = float((ru.max() - ru.min()) * (rw.max() - rw.min()))
-        if en_iyi is None or alan < en_iyi[0]:
-            en_iyi = (alan, ru, rw)
-    assert en_iyi is not None
-    _, X, Y = en_iyi
+        if alan < en_iyi_alan:
+            en_iyi_alan = alan
+            en_iyi_derece = derece
+
+    aci = np.radians(en_iyi_derece)
+    ca, sa = float(np.cos(aci)), float(np.sin(aci))
+    X = U * ca + W * sa
+    Y = -U * sa + W * ca
     if float(Y.max() - Y.min()) > float(X.max() - X.min()):
         X, Y = Y, -X
     Z = H - (0.0 if analiz["zemin_temizlendi"] else float(H.min()))
@@ -190,33 +317,27 @@ def cok_acili_ozet_uret(tarama_klasoru: Path, katsayi: Optional[float], cikti_yo
     _dortlu_birlestir(X, Y, Z, "HEDEF TARAMA", katsayi, cikti_yolu)
 
     s = katsayi if katsayi else 1.0
+    oyuk = _yukseklik_haritasi_oyuk_analizi(X * s, Y * s, Z * s) if katsayi else None
     return {
         "boy_x": round(float(X.max() - X.min()) * s, 2),
         "en_y": round(float(Y.max() - Y.min()) * s, 2),
         "yukseklik_z": round(float(Z.max() - Z.min()) * s, 2),
         "birim": "mm" if katsayi else "ham_birim",
+        "oyuk_analizi": oyuk,
     }
 
 
 def stl_cok_acili_ozet_uret(stl_yolu: Path, cikti_yolu: Path) -> bool:
-    """Mevcut CAD STL yüzeyinden yoğun nokta örnekleyip aynı 10 mm cetvelle 4 açılı PNG çizer."""
     if not stl_yolu.is_file():
         return False
     ham = stl_yolu.read_bytes()
     if len(ham) <= 84:
         return False
-    import struct
     n_ucgen = struct.unpack("<I", ham[80:84])[0]
     if 84 + n_ucgen * 50 == len(ham):
         dt = np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("attr", "<u2")])
         ucgenler = np.frombuffer(ham[84:], dtype=dt)["v"].astype(np.float64)
-        # Büyük düz üçgenlerin içi boş görünmesin diye her üçgenden barycentric nokta örnekle
-        rng = np.random.default_rng(7)
-        n_ornek = max(1, min(40, int(18000 / max(n_ucgen, 1))))
-        r1 = np.sqrt(rng.random((len(ucgenler), n_ornek, 1)))
-        r2 = rng.random((len(ucgenler), n_ornek, 1))
-        pts = (1 - r1) * ucgenler[:, 0:1, :] + r1 * (1 - r2) * ucgenler[:, 1:2, :] + r1 * r2 * ucgenler[:, 2:3, :]
-        pts = pts.reshape(-1, 3)
+        pts = _ucgenlerden_yogun_ornekle(ucgenler, hedef_nokta=42000)
     else:
         pts = _stl_noktalari_oku(stl_yolu)
     if len(pts) < 10:

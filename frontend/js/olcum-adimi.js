@@ -132,8 +132,10 @@ export class OlcumAdimi {
       paramListesi: $("ai-param-listesi"),
       ekipmanListesi: $("ekipman-listesi"),
       kodKarti: $("ai-kod-karti"),
+      baglamOzeti: $("ai-baglam-ozeti"),
       kodIcerik: $("ai-kod-icerik"),
       ozetGorsel: $("ai-ozet-gorsel"),
+      cadGorsel: $("ai-cad-gorsel"),
     };
     this.acik = false;
     this.projeId = null;
@@ -508,9 +510,27 @@ export class OlcumAdimi {
 
     this.el.kodKarti.hidden = false;
     this.el.kodIcerik.textContent = this.taslak.build123d_kodu || "";
+    const bg = this.taslak.ai_baglam_ozeti;
+    if (bg) {
+      this.el.baglamOzeti.innerHTML =
+        `<div><strong>AI'ya gönderilen veriler:</strong> ` +
+        `Parça adı (${kacis(bg.parca_adi)}), ${bg.gonderilen_gercek_foto_sayisi} gerçek fotoğraf, ` +
+        `4 açılı tarama${bg.mevcut_cad_4aci_gorseli ? " + 4 açılı mevcut CAD" : ""}, ` +
+        `${bg.tespit_edilen_ust_oyuk_sayisi} üst oyuk / ${bg.tespit_edilen_alt_delik_sayisi} alt delik sayısal tablosu` +
+        `${bg.cetvel_olcumleri?.length ? `, Cetvel (${kacis(bg.cetvel_olcumleri.join(", "))})` : ""}, ` +
+        `Ekipmanlar (${kacis((bg.ekipmanlar || []).join(", "))}).</div>`;
+    } else {
+      this.el.baglamOzeti.textContent = "";
+    }
     if (this.taslak.ozet_gorsel_url) {
       this.el.ozetGorsel.src = this.taslak.ozet_gorsel_url;
       this.el.ozetGorsel.hidden = false;
+    }
+    if (this.taslak.cad_gorsel_url) {
+      this.el.cadGorsel.src = this.taslak.cad_gorsel_url;
+      this.el.cadGorsel.hidden = false;
+    } else {
+      this.el.cadGorsel.hidden = true;
     }
   }
 

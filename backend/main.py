@@ -32,6 +32,7 @@ from backend.ai_servis import (
     gemini_katman_revize,
     taslak_katmanlara_gecir,
 )
+from backend.goruntu_uret import stl_cok_acili_ozet_uret
 from backend.cad_motor import (
     cad_tarama_farki_hesapla,
     katmanlari_birlestir_kod,
@@ -604,12 +605,15 @@ def _cad_taslak_yaniti(pid: str, taslak: Optional[dict]) -> dict:
     cad_taban = f"/api/projeler/{pid}/cad-dosya/"
     stl_ad = (taslak.get("cad_sonuc") or {}).get("stl_dosyasi")
     step_ad = (taslak.get("cad_sonuc") or {}).get("step_dosyasi")
+    cad_4aci_var = (p / "cad" / "cad_4aci.png").is_file()
+    t_ek = quote(taslak.get("tarih", ""))
     kopya = {
         **taslak,
         "build123d_kodu": katmanlari_birlestir_kod(taslak.get("katmanlar", [])),
-        "stl_url": f"{cad_taban}{stl_ad}?t={quote(taslak.get('tarih', ''))}" if stl_ad else None,
+        "stl_url": f"{cad_taban}{stl_ad}?t={t_ek}" if stl_ad else None,
         "step_url": f"{cad_taban}{step_ad}" if step_ad else None,
-        "ozet_gorsel_url": f"{cad_taban}tarama_4aci.png?t={quote(taslak.get('tarih', ''))}",
+        "ozet_gorsel_url": f"{cad_taban}tarama_4aci.png?t={t_ek}",
+        "cad_gorsel_url": f"{cad_taban}cad_4aci.png?t={t_ek}" if cad_4aci_var else None,
     }
     return {"ai": durum, "ekipmanlar": ekipman, "gecmis_sayisi": gecmis_sayisi, "taslak": kopya}
 
@@ -746,8 +750,10 @@ def _katmanlarla_yeniden_uret(pid: str, p: Path, taslak: dict, yedekle: bool = T
         _gecmise_yedekle(p)
     olcek = json_oku(tarama_dir / "olcek.json", None)
     katsayi = olcek.get("olcek_katsayisi") if olcek else None
+    stl_yolu = p / "cad" / cad_sonuc["stl_dosyasi"]
+    stl_cok_acili_ozet_uret(stl_yolu, p / "cad" / "cad_4aci.png")
     taslak["cad_sonuc"] = cad_sonuc
-    taslak["sapma"] = cad_tarama_farki_hesapla(tarama_dir, p / "cad" / cad_sonuc["stl_dosyasi"], katsayi)
+    taslak["sapma"] = cad_tarama_farki_hesapla(tarama_dir, stl_yolu, katsayi)
     taslak["tarih"] = simdi_iso()
     json_yaz(p / "cad" / "taslak.json", taslak)
     depo.dokun(pid)
@@ -802,17 +808,33 @@ def cad_parametre_guncelle(pid: str, param_id: str, istek: ParametreGuncelleIste
     if istek.durum not in {"olculdu", "tahmin", "deneme"}:
         raise HTTPException(status_code=400, detail="Geçersiz ölçü durumu.")
 
-    bulundu = False
+    hedef_oge = None
     for oge in taslak.get("parametreler", []):
         if oge["id"] == param_id:
             oge["deger_mm"] = round(float(istek.deger_mm), 3)
             oge["durum"] = istek.durum
             if istek.alet:
                 oge["kullanilan_alet"] = istek.alet
-            bulundu = True
+            hedef_oge = oge
             break
-    if not bulundu:
+    if hedef_oge is None:
         raise HTTPException(status_code=404, detail=f"Parametre bulunamadı: {param_id}")
+
+    # Kullanıcı bir eşitlik varsayımına "evet" dediyse aynı kategorideki kardeş parametreleri de eşitle
+    if istek.durum == "olculdu":
+        es_idler: set[str] = set()
+        for v in taslak.get("varsayimlar", []):
+            etkilenen = v.get("etkilenen_parametreler") or []
+            if v.get("karar") == "evet" and param_id in etkilenen:
+                es_idler.update(etkilenen)
+        es_idler.discard(param_id)
+        if es_idler:
+            for oge in taslak.get("parametreler", []):
+                if oge["id"] in es_idler and oge.get("kategori") == hedef_oge.get("kategori"):
+                    oge["deger_mm"] = round(float(istek.deger_mm), 3)
+                    oge["durum"] = "olculdu"
+                    if istek.alet:
+                        oge["kullanilan_alet"] = f"{istek.alet} (eşitlik varsayımıyla)"
 
     return _katmanlarla_yeniden_uret(pid, p, taslak)
 

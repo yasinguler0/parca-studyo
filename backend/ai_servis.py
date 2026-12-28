@@ -1,22 +1,17 @@
 """
-Parça Stüdyosu — Katmanlı Bulut AI Analiz ve Kontrollü Revizyon Servisi (ai_servis.py)
+Parça Stüdyosu — Tam Bağlamlı Katmanlı Bulut AI Servisi (ai_servis.py)
 
-Temel güvenceler (kod düzeyinde zorunlu kılınır, yalnız AI'nın insafına bırakılmaz):
-1. Düşünme bütçesi sınırı (`thinking_budget=2048`) ve 503/504/404 otomatik yeniden deneme:
-   `504 DEADLINE_EXCEEDED` zaman aşımını önler.
-2. Revizyonda çift görsel karşılaştırma:
-   AI'ya hem gerçek taramanın 10 mm cetvelli 4 açılı görüntüsü (`tarama_4aci.png`) hem de
-   şu anki CAD modelinin 10 mm cetvelli 4 açılı görüntüsü (`cad_4aci.png`) birlikte verilir.
-   Böylece AI örneğin rulman yuvalarının birbirine girdiğini doğrudan görür.
-3. Neyi korur, neyi düzeltebilir?
-   - Kullanıcının kumpasla ölçtüğü YEŞİL (`durum == "olculdu"`) parametre değerleri KESİN KİLİTLİDİR;
-     AI değiştirmeye çalışsa bile sunucu eski yeşil değeri zorla korur.
-   - Henüz KIRMIZI (`durum == "tahmin"`) olan AI tahminlerini (ör. yanlış tahmin edilmiş delik
-     konumları veya yuva çapı) AI `tahmin_duzeltmeleri` ile düzeltebilir!
-   - Kullanıcının KİLİTLİ (`kilitli == True`) bıraktığı katmanların Python kodu KESİN KİLİTLİDİR
-     (kullanıcı özellikle o katmanı hedef seçmediyse sunucu kod değişikliğine izin vermez).
-   - Boş (`pass`) katman eklenmesi engellenir; yalnızca parametre/mevcut katman düzeltmesi yeterliyse
-     gereksiz yeni katman açılmaz.
+Sistemdeki 3 AI çağrısının tamamı (`gemini_ile_analiz_et`, `gemini_katman_revize` ve
+`build123d` otomatik hata onarımı) ortak bir bağlam paketi (`proje_ai_baglami_hazirla`)
+üzerinden beslenir:
+  1. Proje kimliği (parça adı) + hedef yazıcı/malzeme (Qidi Q2 + ASA)
+  2. Orijinal fotoğraflardan üretilmiş 1024px yüksek çözünürlüklü gerçek fotoğraflar (hem ilk analiz hem revizyonda!)
+  3. 10 mm cetvel ızgaralı yoğun yüzey görünümleri (`tarama_4aci.png` ve revizyonda `cad_4aci.png`)
+  4. Matematiksel 2.5B oyuk ve kademe analizi (boydan boya delikler + kademeli üst yuvalar + basamak derinliği)
+  5. 3. Adımdaki ölçek kaynağı (`olcek.json` — kesin kumpas mı, 5 mm kareli altlık mı) ve 3D Cetvel ölçümleri (`cetvel.json`)
+  6. CAD–Tarama sapma raporu (`sapma`: ortalama, %98 en büyük fark ve en çok sapan bölge koordinatı)
+  7. Parametrelerin 3 ayrı güven durumu (Yeşil=Ölçüldü KİLİTLİ, Sarı=Baskıyla denenecek, Kırmızı=Tahmin) +
+     kullanıcının onayladığı/reddettiği Varsayım kararları + Ekipmanlarım listesi.
 """
 
 from __future__ import annotations
@@ -34,7 +29,7 @@ from pydantic import BaseModel, Field
 
 from backend.cad_motor import cad_tarama_farki_hesapla, katmanli_cad_uret
 from backend.goruntu_uret import cok_acili_ozet_uret, stl_cok_acili_ozet_uret
-from backend.projeler import simdi_iso
+from backend.projeler import FOTO_UZANTILARI, json_oku, kucuk_resim_uret, simdi_iso
 
 KOK_DIZIN = Path(__file__).resolve().parent.parent
 ENV_YOLU = KOK_DIZIN / ".env"
@@ -80,13 +75,13 @@ class TaslakCiktisi(BaseModel):
 
 class RevizyonCiktisi(BaseModel):
     tahmin_duzeltmeleri: list[ParametreDegerDuzeltme] = Field(
-        description="Henüz 'tahmin' durumunda olup yanlış tahmin edilmiş mevcut parametrelerin düzeltilmiş değerleri (ör. delik merkez konumları veya yuva çapı). 'olculdu' olanları ASLA buraya koyma."
+        description="Henüz 'tahmin' durumunda olup yanlış tahmin edilmiş mevcut parametrelerin düzeltilmiş değerleri. 'olculdu' olanları ASLA buraya koyma."
     )
     yeni_parametreler: list[ParametreOgesi] = Field(
         description="Yalnızca yeni eklenen özellik için gereken YENİ parametreler (mevcut id'leri tekrarlama)"
     )
     guncellenen_katmanlar: list[KatmanOgesi] = Field(
-        description="Mevcut açık (veya hedef seçilmiş) katmanlardan kodu güncellenmesi gerekenler (aynı id ile). Kilitli katmanları buraya KOYMA."
+        description="Mevcut DUZENLENEBILIR katmanlardan kodu güncellenmesi gerekenler (aynı id ile). KILITLI_DOKUNMA katmanlarını buraya KOYMA."
     )
     eklenen_katmanlar: list[KatmanOgesi] = Field(
         description="Modele yeni bir geometrik özellik eklenecekse eklenecek katmanlar (sadece parametre veya mevcut katman düzeltmesi yetiyorsa BOŞ LİSTE [] bırak; asla içi 'pass' olan boş katman ekleme!)"
@@ -112,21 +107,170 @@ def ai_durum() -> dict:
     }
 
 
-def _ornek_fotolar_sec(foto_klasoru: Path, en_cok: int = 3) -> list[Image.Image]:
-    kucuk_klasor = foto_klasoru.parent / "kucuk"
-    adaylar = sorted(kucuk_klasor.glob("*.jpg")) if kucuk_klasor.is_dir() else []
-    if not adaylar:
+def _yuksek_cozunurluklu_fotolar_sec(proje_klasoru: Path, en_cok: int = 4) -> list[Image.Image]:
+    """
+    Orijinal `fotograflar/` klasöründen eşit aralıklı en çok `en_cok` fotoğraf seçer ve
+    ince detaylar (pah, klips, rulman basamağı, vida yuvası) görünsün diye 1024px JPEG
+    önbelleği (`cad/ai_fotolar/`) oluşturup döndürür.
+    """
+    foto_dir = proje_klasoru / "fotograflar"
+    if not foto_dir.is_dir():
         return []
-    secilen = adaylar if len(adaylar) <= en_cok else [
-        adaylar[round(i * (len(adaylar) - 1) / (en_cok - 1))] for i in range(en_cok)
-    ]
+    ham_fotolar = sorted(
+        (
+            f for f in foto_dir.iterdir()
+            if f.is_file() and not f.name.startswith(".") and f.suffix.lower() in FOTO_UZANTILARI
+        ),
+        key=lambda f: f.name.lower(),
+    )
+    if not ham_fotolar:
+        return []
+
+    secilen = (
+        ham_fotolar
+        if len(ham_fotolar) <= en_cok
+        else [ham_fotolar[round(i * (len(ham_fotolar) - 1) / (en_cok - 1))] for i in range(en_cok)]
+    )
+    onbellek_dir = proje_klasoru / "cad" / "ai_fotolar"
+    onbellek_dir.mkdir(parents=True, exist_ok=True)
+
     goruntuler: list[Image.Image] = []
-    for p in secilen:
-        try:
-            goruntuler.append(Image.open(p).convert("RGB"))
-        except Exception:
-            pass
+    for kaynak in secilen:
+        hedef = onbellek_dir / f"{kaynak.name}.1024.jpg"
+        if not hedef.exists():
+            kucuk_resim_uret(kaynak, hedef, boyut=1024)
+        yuklenecek = hedef if hedef.exists() else (proje_klasoru / "kucuk" / f"{kaynak.name}.jpg")
+        if yuklenecek.exists():
+            try:
+                im = Image.open(yuklenecek).convert("RGB")
+                im.thumbnail((1024, 1024))
+                goruntuler.append(im)
+            except Exception:
+                pass
     return goruntuler
+
+
+def _gorsel_kucult(yol: Path, maks_boy: tuple[int, int] = (960, 720)) -> Image.Image:
+    im = Image.open(yol).convert("RGB")
+    im.thumbnail(maks_boy)
+    return im
+
+
+def proje_ai_baglami_hazirla(
+    proje_klasoru: Path,
+    tarama_klasoru: Path,
+    eksen_ozeti: dict,
+    katsayi: Optional[float],
+    ekipmanlar: Optional[list[str]],
+    mevcut_taslak: Optional[dict] = None,
+    foto_adedi: int = 0,
+    cad_gorsel_var: bool = False,
+) -> tuple[str, dict]:
+    """
+    Sistemdeki tüm verileri (parça adı, ölçek kesinliği, 3D cetvel ölçümleri, 2.5B oyuk/kademe
+    analizi, CAD-tarama sapması, varsayım kararları, ekipmanlar) tek bir yapılandırılmış metin
+    ve şeffaf özet sözlüğü olarak derler.
+    """
+    proje_meta = json_oku(proje_klasoru / "proje.json", {})
+    parca_adi = proje_meta.get("ad") or proje_klasoru.name
+    olcek = json_oku(tarama_klasoru / "olcek.json", None)
+    cetvel = json_oku(tarama_klasoru / "cetvel.json", [])
+
+    satirlar = [
+        f"PARÇA ADI: {parca_adi}",
+        "HEDEF ÜRETİM: Qidi Q2 3D yazıcı, ASA mühendislik filamenti.",
+    ]
+
+    if olcek and katsayi:
+        kesinlik = "KESİN KUMPAS/CETVEL ÖLÇÜSÜ" if olcek.get("durum") == "olculdu" else "KARELİ ALTLIK ÖN TAHMİNİ (±0.8 mm sapabilir)"
+        yer = olcek.get("aciklama") or "A ↔ B referansı"
+        satirlar.append(
+            f"ÖLÇEK DURUMU: {kesinlik} — {yer} = {olcek.get('gercek_mesafe_mm')} mm (1 br = {katsayi:.2f} mm)."
+        )
+        satirlar.append(
+            f"DIŞ ZARF (TARAMADAN): Boy (X) = {eksen_ozeti['boy_x']} mm, "
+            f"En (Y) = {eksen_ozeti['en_y']} mm, Yükseklik (Z) = {eksen_ozeti['yukseklik_z']} mm."
+        )
+    else:
+        satirlar.append(
+            f"ÖLÇEK DURUMU: Henüz milimetre ölçeği yok. Ham oranlar: "
+            f"X={eksen_ozeti['boy_x']}, Y={eksen_ozeti['en_y']}, Z={eksen_ozeti['yukseklik_z']}."
+        )
+
+    # 2.5B Matematiksel Oyuk ve Kademe Analizi
+    oyuk = eksen_ozeti.get("oyuk_analizi")
+    if oyuk:
+        ust_oyuklar = oyuk.get("ust_yuzey_oyuklari") or []
+        alt_delikler = oyuk.get("boydan_boya_delikler") or []
+        if ust_oyuklar:
+            satirlar.append(
+                "OTOMATİK 3B YÜKSEKLİK HARİTASI — ÜST YÜZEY OYUKLARI / KADEMELİ YUVALAR (yaklaşık mm): "
+                + json.dumps(ust_oyuklar, ensure_ascii=False)
+            )
+        if alt_delikler:
+            satirlar.append(
+                "OTOMATİK 3B YÜKSEKLİK HARİTASI — BOYDAN BOYA ALT DELİKLER (yaklaşık mm): "
+                + json.dumps(alt_delikler, ensure_ascii=False)
+            )
+        if ust_oyuklar and alt_delikler:
+            satirlar.append(
+                "İPUCU: Üst yüzey oyuk çapı boydan boya alt delik çapından büyükse orada KADEMELİ YUVA (rulman/vida başı basamağı) vardır!"
+            )
+
+    # 3. Adımdaki 3D Cetvel ölçümleri
+    cetvel_ozet = []
+    if cetvel:
+        for o in cetvel:
+            no = o.get("no", "?")
+            ham = float(o.get("ham_mesafe", 0.0))
+            if katsayi:
+                cetvel_ozet.append(f"#{no}: ~{ham * katsayi:.2f} mm")
+            else:
+                cetvel_ozet.append(f"#{no}: {ham:.4f} br")
+        satirlar.append("KULLANICININ 3B CETVEL ÖLÇÜMLERİ (yaklaşık referans): " + ", ".join(cetvel_ozet))
+
+    # Ekipmanlar
+    aletler = ekipmanlar if ekipmanlar else ["Dijital kumpas", "Cetvel"]
+    satirlar.append("KULLANICININ ELİNDEKİ ÖLÇÜM ALETLERİ (yalnızca bunlara uygun yöntem öner): " + ", ".join(aletler))
+
+    # Mevcut taslak varsa sapma ve varsayım kararları
+    onayli_varsayimlar = []
+    reddedilen_varsayimlar = []
+    sapma_metni = None
+    if mevcut_taslak:
+        sapma = mevcut_taslak.get("sapma")
+        if sapma:
+            sapma_metni = (
+                f"Ort. fark={sapma['ortalama_mm']} mm, En büyük(%98)={sapma['en_buyuk_mm']} mm, "
+                f"En çok sapan bölge={sapma['en_cok_sapan_bolge']}"
+            )
+            satirlar.append("MEVCUT CAD – TARAMA SAPMA RAPORU: " + sapma_metni)
+        for v in mevcut_taslak.get("varsayimlar", []):
+            if v.get("karar") == "evet":
+                onayli_varsayimlar.append(f"{v['soru']} -> EVET ({', '.join(v.get('etkilenen_parametreler', []))})")
+            elif v.get("karar") == "hayir":
+                reddedilen_varsayimlar.append(f"{v['soru']} -> HAYIR, EŞİT DEĞİL ({', '.join(v.get('etkilenen_parametreler', []))})")
+        if onayli_varsayimlar:
+            satirlar.append("KULLANICININ ONAYLADIĞI VARSAYIMLAR (EŞİT KABUL EDİLDİ): " + " | ".join(onayli_varsayimlar))
+        if reddedilen_varsayimlar:
+            satirlar.append("KULLANICININ REDDETTİĞİ VARSAYIMLAR (KESİNLİKLE EŞİTLEME, BAĞIMSIZ TUT): " + " | ".join(reddedilen_varsayimlar))
+
+    baglam_raporu = {
+        "parca_adi": parca_adi,
+        "gonderilen_gercek_foto_sayisi": foto_adedi,
+        "tarama_4aci_gorseli": True,
+        "mevcut_cad_4aci_gorseli": cad_gorsel_var,
+        "olcek_kaynagi": olcek.get("kaynak") if olcek else None,
+        "olcek_durumu": olcek.get("durum") if olcek else None,
+        "cetvel_olcumleri": cetvel_ozet,
+        "tespit_edilen_ust_oyuk_sayisi": len((oyuk or {}).get("ust_yuzey_oyuklari") or []),
+        "tespit_edilen_alt_delik_sayisi": len((oyuk or {}).get("boydan_boya_delikler") or []),
+        "cad_tarama_sapmasi": sapma_metni,
+        "ekipmanlar": aletler,
+        "onaylanan_varsayim_sayisi": len(onayli_varsayimlar),
+        "reddedilen_varsayim_sayisi": len(reddedilen_varsayimlar),
+    }
+    return "\n".join(satirlar), baglam_raporu
 
 
 def _gemini_cagir(icerik: list, sema: type[BaseModel], sistem: str, sicaklik: float = 0.2):
@@ -194,13 +338,13 @@ Sen 3D baskı (Qidi Q2, ASA) ve tersine mühendislik uzmanı bir CAD mühendisis
 Modeli SIRALI ÖZELLİK KATMANLARI (Feature Tree) olarak kurar ve revize edersin.
 
 KESİN KURALLAR:
-1. GÖRSEL OKUMA VE ET KALINLIĞI MATEMATİĞİ:
-   - Sana verilen 4 açılı görüntülerde arka planda gerçek milimetre kılavuz ızgarası (0, 10, 20, 30... mm) vardır.
-   - Delik merkezlerini ezbere `Boy/4, Boy/2, 3*Boy/4` diye BÖLME! Görüntüdeki gerçek delik kenarlarını ızgaradan oku.
-   - Yan yana iki delik veya iki kademeli yuva arasında `d` mm dolu duvar (köprü) varsa, merkezler arası mesafe
-     MUTLAKA `|x2 - x1| >= (en_genis_cap_1 / 2) + (en_genis_cap_2 / 2) + d` şartını sağlamalıdır!
-     (Örn: dış yuva çapı 19 mm ve arada 3.5 mm dolu duvar varsa merkezler arası mesafe en az 22.5 mm olmalı;
-     merkezler 18, 36, 54 olursa 18 < 19 olduğu için yuvalar birbirini keser ve aradaki duvar yok olur!)
+1. GÖRSEL + SAYISAL VERİ BİRLEŞTİRME:
+   - Sana hem 10 mm kılavuz ızgaralı 4 açılı görüntüler, hem (varsa) gerçek fotoğraflar, hem de
+     3B yükseklik haritasından otomatik ölçülmüş OYUK/DELİK TABLOSU verilir.
+   - Delik merkezlerini ezbere `Boy/4, Boy/2, 3*Boy/4` diye BÖLME! Sayısal oyuk tablosundaki
+     `sol_kenardan_x_mm`, `merkez_y_mm`, `yaklasik_cap_mm` ve `basamak_derinlik_mm` değerlerini esas al!
+   - Yan yana iki yuva/delik arasında `d` mm dolu duvar varsa merkezler arası mesafe MUTLAKA
+     `|x2 - x1| >= (en_genis_cap_1 / 2) + (en_genis_cap_2 / 2) + d` şartını sağlamalıdır!
 2. BAĞIMSIZ PARAMETRELER: Her delik, yuva, pim veya kesik için KENDİ BAĞIMSIZ konum ve ölçü
    parametrelerini tanımla (örn: delik_1_sol_mesafe, delik_1_cap, delik_2_sol_mesafe...).
    ASLA GridLocations kullanma. Tüm `deger_mm` değerleri > 0 olmalıdır.
@@ -216,28 +360,11 @@ KESİN KURALLAR:
          return b.part
      ```
    - SONRAKİ HER KATMAN: `with BuildPart() as b:` içinde MUTLAKA `add(parca)` ile önceki katmanların
-     sonucunu alır ve SADECE kendi özelliğini ekler/çıkarır, sonra `return b.part` döndürür:
-     ```python
-     from build123d import *
-
-     def adim(parca, p):
-         with BuildPart() as b:
-             add(parca)
-             x1 = -p["govde_boy"]/2 + p["delik_1_sol_mesafe"]
-             with Locations((x1, 0, -0.1)):
-                 Cylinder(radius=p["delik_1_cap"]/2, height=p["govde_kalinlik"]+0.2,
-                          align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)
-         return b.part
-     ```
-   - ASLA içi `pass` olan sahte/boş katman üretme!
-   - Sabit gömülü sayı kullanma; tüm ölçüler `p["<id>"]` sözlüğünden gelsin.
+     sonucunu alır ve SADECE kendi özelliğini ekler/çıkarır, sonra `return b.part` döndürür.
+   - Kademeli üst yuva varsa ayrı bir katman olarak `z = p["govde_kalinlik"] - p["..._derinlik"]`
+     konumundan `Cylinder(..., align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)` ile çıkar.
+   - ASLA içi `pass` olan sahte/boş katman üretme! Tüm ölçüler `p["<id>"]` sözlüğünden gelsin.
 """
-
-
-def _ekipman_notu(ekipmanlar: Optional[list[str]]) -> str:
-    if not ekipmanlar:
-        return "Kullanıcının elindeki ölçüm aletleri: dijital kumpas, cetvel."
-    return f"Kullanıcının sahip olduğu ölçüm aletleri: {', '.join(ekipmanlar)}."
 
 
 def _bos_katman_mi(kod: str) -> bool:
@@ -247,12 +374,14 @@ def _bos_katman_mi(kod: str) -> bool:
         if s.strip() and not s.strip().startswith("#") and s.strip() != "pass"
     ]
     govde = " ".join(temiz)
-    return not any(kelime in govde for kelime in ("Box", "Cylinder", "Extrude", "extrude", "fillet", "chamfer", "Hole", "Sphere", "Cone", "Polygon", "Rectangle", "Circle"))
+    return not any(
+        kelime in govde
+        for kelime in ("Box", "Cylinder", "Extrude", "extrude", "fillet", "chamfer", "Hole", "Sphere", "Cone", "Polygon", "Rectangle", "Circle")
+    )
 
 
 def taslak_katmanlara_gecir(taslak: dict) -> dict:
     if taslak.get("katmanlar"):
-        # Eski sahte/pass katman kalmışsa temizle
         gecerli = [k for k in taslak["katmanlar"] if not _bos_katman_mi(k.get("kod", ""))]
         if gecerli:
             taslak["katmanlar"] = gecerli
@@ -286,31 +415,37 @@ def gemini_ile_analiz_et(
     ozet_png = cad_klasoru / "tarama_4aci.png"
     eksen_ozeti = cok_acili_ozet_uret(tarama_klasoru, katsayi, ozet_png)
 
-    goruntuler = [Image.open(ozet_png).convert("RGB")]
-    fotolar = _ornek_fotolar_sec(proje_klasoru / "fotograflar", en_cok=3)
-    goruntuler.extend(fotolar)
+    tarama_im = _gorsel_kucult(ozet_png)
+    fotolar = _yuksek_cozunurluklu_fotolar_sec(proje_klasoru, en_cok=4)
+    goruntuler = [tarama_im, *fotolar]
 
-    olcek_notu = (
-        f"Ölçekli tarama dış boyutları (yaklaşık): Boy (X)={eksen_ozeti['boy_x']} mm, "
-        f"En (Y)={eksen_ozeti['en_y']} mm, Yükseklik (Z)={eksen_ozeti['yukseklik_z']} mm."
-        if katsayi
-        else f"Ham oranlar: X={eksen_ozeti['boy_x']}, Y={eksen_ozeti['en_y']}, Z={eksen_ozeti['yukseklik_z']}."
+    baglam_metni, baglam_raporu = proje_ai_baglami_hazirla(
+        proje_klasoru,
+        tarama_klasoru,
+        eksen_ozeti,
+        katsayi,
+        ekipmanlar,
+        mevcut_taslak=None,
+        foto_adedi=len(fotolar),
+        cad_gorsel_var=False,
     )
+
     istek_metni = (
-        "İlk görüntü temizlenmiş 3D taramanın 10 mm kılavuz ızgaralı 4 açılı (Üst, İzometrik, Ön, Yan) çizimidir.\n"
-        f"{olcek_notu}\n{_ekipman_notu(ekipmanlar)}\n"
+        "1. GÖRSEL: Temizlenmiş 3B taramanın 10 mm ızgaralı 4 açılı (Üst, İzometrik, Ön, Yan) görünümüdür.\n"
+        + (f"SONRAKİ {len(fotolar)} GÖRSEL: Parçanın gerçek yüksek çözünürlüklü fotoğraflarıdır (ince kademe, pah, klips detayları için incele).\n" if fotolar else "")
+        + f"\n{baglam_metni}\n"
     )
     if ek_not.strip():
-        istek_metni += f"Kullanıcı notu: {ek_not.strip()}\n"
+        istek_metni += f"\nKULLANICI NOTU: {ek_not.strip()}\n"
     istek_metni += (
-        "Parçayı ayrı mantıksal katmanlara bölerek (ör. 1. Ana Gövde, 2. Geçiş Delikleri, varsa 3. Kademeli Yuvalar) "
-        "modelle. Delik merkezlerini ve aralarındaki dolu duvarları 10 mm ızgaradan dikkatlice oku!"
+        "\nParçayı ayrı mantıksal katmanlara bölerek (ör. 1. Ana Gövde, 2. Boydan Boya Delikler, "
+        "varsa 3. Kademeli Üst Yuvalar / Basamaklar) modelle. Hem görselleri hem otomatik 3B yükseklik haritası "
+        "oyuk tablosunu kullanarak merkezleri ve çapları yüksek doğrulukla kur."
     )
 
     cikti, model_adi = _gemini_cagir([istek_metni, *goruntuler], TaslakCiktisi, SISTEM_YONERGESI, 0.2)
 
     param_sozluk = {p.id: max(0.05, float(p.deger_mm)) for p in cikti.parametreler}
-    # İlk katman (Ana Gövde) kilitli, detay katmanları düzenlenebilir başlar (kullanıcı istediğinde kilitler)
     katmanlar = [
         {
             "id": k.id,
@@ -334,13 +469,15 @@ def gemini_ile_analiz_et(
             if deneme == 2:
                 raise RuntimeError(f"AI katmanları 3 denemede çalıştırılamadı: {e}")
             onarim_sayisi += 1
+            # Hata onarımına görseli ve tam geometri bağlamını da ver (kör onarım yapmasın!)
             duz_istek = (
                 f"Katmanlar çalıştırılırken şu hata oluştu:\n{e}\n\n"
+                f"PARÇA BAĞLAMI:\n{baglam_metni}\n\n"
                 f"PARAMETRELER: {json.dumps(param_sozluk, ensure_ascii=False)}\n"
                 f"KATMANLAR:\n{json.dumps(katmanlar, ensure_ascii=False, indent=2)}\n\n"
-                "Lütfen tüm katmanları hatasız çalışacak şekilde düzelt."
+                "Görseldeki parça geometrisini bozmadan katmanları hatasız çalışacak şekilde düzelt."
             )
-            cikti_yeni, model_adi = _gemini_cagir([duz_istek], TaslakCiktisi, SISTEM_YONERGESI, 0.1)
+            cikti_yeni, model_adi = _gemini_cagir([duz_istek, tarama_im], TaslakCiktisi, SISTEM_YONERGESI, 0.1)
             param_sozluk = {p.id: max(0.05, float(p.deger_mm)) for p in cikti_yeni.parametreler}
             cikti = cikti_yeni
             katmanlar = [
@@ -359,6 +496,7 @@ def gemini_ile_analiz_et(
         "model": model_adi,
         "onarim_sayisi": onarim_sayisi,
         "eksen_ozeti": eksen_ozeti,
+        "ai_baglam_ozeti": baglam_raporu,
         "parca_ozeti": cikti.parca_ozeti,
         "ozellikler": cikti.ozellikler,
         "parametreler": [
@@ -386,37 +524,51 @@ def gemini_katman_revize(
     hedef_katman_id: Optional[str] = None,
     ekipmanlar: Optional[list[str]] = None,
 ) -> dict:
-    """
-    Kontrollü ve bozmayan revizyon:
-    - Görsel 1: HEDEF TARAMA (10 mm cetvelli 4 görünüm)
-    - Görsel 2: MEVCUT CAD (10 mm cetvelli 4 görünüm) — AI aradaki farkı kendi gözüyle görür!
-    - Kumpasla ölçülmüş YEŞİL (`olculdu`) parametreler Python tarafından KESİN KORUNUR.
-    - Henüz KIRMIZI (`tahmin`) olan parametreler (ör. yanlış tahmin edilmiş delik konumları/çapları)
-      düzeltilebilir!
-    - KİLİTLİ katmanların kodu (kullanıcı özellikle o katmanı hedef seçmediyse) Python tarafından
-      KESİN KORUNUR.
-    """
     taslak = taslak_katmanlara_gecir(json.loads(json.dumps(taslak)))
     cad_klasoru = proje_klasoru / "cad"
     ozet_png = cad_klasoru / "tarama_4aci.png"
     cad_png = cad_klasoru / "cad_4aci.png"
 
-    # Güncel 10 mm ızgaralı tarama ve mevcut CAD görüntülerini hazırla
-    cok_acili_ozet_uret(tarama_klasoru, katsayi, ozet_png)
+    eksen_ozeti = cok_acili_ozet_uret(tarama_klasoru, katsayi, ozet_png)
     mevcut_stl = cad_klasoru / ((taslak.get("cad_sonuc") or {}).get("stl_dosyasi") or "taslak.stl")
     cad_gorsel_var = stl_cok_acili_ozet_uret(mevcut_stl, cad_png)
 
-    goruntuler = []
-    for p_img in [ozet_png] + ([cad_png] if cad_gorsel_var else []):
-        im = Image.open(p_img).convert("RGB")
-        im.thumbnail((920, 690))
-        goruntuler.append(im)
+    tarama_im = _gorsel_kucult(ozet_png)
+    goruntuler = [tarama_im]
+    if cad_gorsel_var:
+        goruntuler.append(_gorsel_kucult(cad_png))
+    fotolar = _yuksek_cozunurluklu_fotolar_sec(proje_klasoru, en_cok=3)
+    goruntuler.extend(fotolar)
+
+    baglam_metni, baglam_raporu = proje_ai_baglami_hazirla(
+        proje_klasoru,
+        tarama_klasoru,
+        eksen_ozeti,
+        katsayi,
+        ekipmanlar,
+        mevcut_taslak=taslak,
+        foto_adedi=len(fotolar),
+        cad_gorsel_var=cad_gorsel_var,
+    )
 
     mevcut_katmanlar = taslak["katmanlar"]
     mevcut_paramlar = taslak["parametreler"]
 
-    olculmus_paramlar = {p["id"]: p["deger_mm"] for p in mevcut_paramlar if p.get("durum") == "olculdu"}
-    tahmin_paramlar = {p["id"]: p["deger_mm"] for p in mevcut_paramlar if p.get("durum") != "olculdu"}
+    olculmus_paramlar = {
+        p["id"]: {"deger_mm": p["deger_mm"], "alet": p.get("kullanilan_alet", "kumpas")}
+        for p in mevcut_paramlar
+        if p.get("durum") == "olculdu"
+    }
+    deneme_paramlar = {
+        p["id"]: p["deger_mm"]
+        for p in mevcut_paramlar
+        if p.get("durum") == "deneme"
+    }
+    tahmin_paramlar = {
+        p["id"]: p["deger_mm"]
+        for p in mevcut_paramlar
+        if p.get("durum") not in ("olculdu", "deneme")
+    }
 
     duzenlenebilir_katman_idleri = {
         k["id"]
@@ -435,29 +587,34 @@ def gemini_katman_revize(
     ]
 
     hedef_notu = (
-        f"Kullanıcı özellikle '{hedef_katman_id}' katmanının düzeltilmesini istedi (yalnız bu katmanın kodunu ve tahmin parametrelerini güncelle)."
+        f"Kullanıcı özellikle '{hedef_katman_id}' katmanının düzeltilmesini istedi."
         if hedef_katman_id
         else "KILITLI_DOKUNMA katmanlarının kodunu DEĞİŞTİRME (`guncellenen_katmanlar` içine koyma). Ancak onların kullandığı KIRMIZI (tahmin) parametre değerleri yanlışsa `tahmin_duzeltmeleri` ile değerlerini düzeltebilirsin!"
     )
 
+    gorsel_aciklama = [
+        "1. GÖRSEL: HEDEF TARAMA (gerçek fiziksel parçanın 10 mm ızgaralı 4 açılı görüntüsü)."
+    ]
+    if cad_gorsel_var:
+        gorsel_aciklama.append("2. GÖRSEL: MEVCUT CAD (şu anki üretilmiş CAD modelinin 10 mm ızgaralı 4 açılı görüntüsü).")
+    if fotolar:
+        gorsel_aciklama.append(f"SONRAKİ {len(fotolar)} GÖRSEL: Parçanın gerçek fotoğrafları.")
+
     istek_metni = (
-        "1. GÖRSEL: HEDEF TARAMA (gerçek fiziksel parçanın 10 mm ızgaralı 4 açılı görüntüsü).\n"
-        + ("2. GÖRSEL: MEVCUT CAD (şu anki üretilmiş CAD modelinin 10 mm ızgaralı 4 açılı görüntüsü).\n" if cad_gorsel_var else "")
-        + "İki görseli karşılaştırarak mevcut CAD'deki hatayı tespit et ve kullanıcının isteğini uygula!\n\n"
-        f"KULLANICININ İSTEĞİ: {duzeltme_istegi.strip()}\n\n"
+        "\n".join(gorsel_aciklama)
+        + f"\n\n{baglam_metni}\n\n"
+        f"KULLANICININ DÜZELTME İSTEĞİ: {duzeltme_istegi.strip()}\n\n"
         f"KATMAN KURALI: {hedef_notu}\n"
         f"MEVCUT KATMANLAR:\n{json.dumps(katman_ozeti, ensure_ascii=False, indent=2)}\n\n"
         f"KESİN ÖLÇÜLMÜŞ (YEŞİL) PARAMETRELER — DEĞERLERİNE ASLA DOKUNMA:\n{json.dumps(olculmus_paramlar, ensure_ascii=False)}\n\n"
-        f"HENÜZ TAHMİN (KIRMIZI) OLAN PARAMETRELER — GÖRSELDE YANLIŞSA (ör. delikler birbirine girmişse, merkez konumları veya çaplar hatalıysa) `tahmin_duzeltmeleri` İLE DÜZELT:\n"
-        f"{json.dumps(tahmin_paramlar, ensure_ascii=False)}\n\n"
-        f"{_ekipman_notu(ekipmanlar)}\n"
-        "Eğer sorun sadece yanlış tahmin edilmiş parametre değerlerinden (ör. delik X konumları veya rulman yuva çapı) "
-        "kaynaklanıyorsa `tahmin_duzeltmeleri` ile sayıları düzelt ve `eklenen_katmanlar`ı BOŞ [] bırak (gereksiz veya `pass` içeren katman ekleme!)."
+        f"ÖLÇÜLEMİYOR / BASKIYLA DENENECEK (SARI) PARAMETRELER (kullanıcı aletle ölçemedi, koru):\n{json.dumps(deneme_paramlar, ensure_ascii=False)}\n\n"
+        f"HENÜZ TAHMİN (KIRMIZI) OLAN PARAMETRELER — GÖRSELDE VEYA OYUK TABLOSUNDA YANLIŞSA `tahmin_duzeltmeleri` İLE DÜZELT:\n"
+        f"{json.dumps(tahmin_paramlar, ensure_ascii=False)}\n"
     )
 
     rev, model_adi = _gemini_cagir([istek_metni, *goruntuler], RevizyonCiktisi, SISTEM_YONERGESI, 0.2)
 
-    # 1) Parametre güncellemelerini uygula — YEŞİL ("olculdu") olanları KOD DÜZEYİNDE KORU!
+    # 1) YEŞİL ("olculdu") parametreleri Python düzeyinde KESİN KORU
     duzeltme_haritasi = {d.id: max(0.05, float(d.yeni_deger_mm)) for d in rev.tahmin_duzeltmeleri}
     guncel_paramlar = []
     degisen_param_adlari = []
@@ -484,7 +641,7 @@ def gemini_katman_revize(
             )
             mevcut_idler.add(yp.id)
 
-    # 2) Katman güncellemelerini uygula — KİLİTLİ katmanların kodunu KOD DÜZEYİNDE KORU!
+    # 2) KİLİTLİ katmanların kodunu Python düzeyinde KESİN KORU
     guncel_kod_haritasi = {
         k.id: k for k in rev.guncellenen_katmanlar if k.id in duzenlenebilir_katman_idleri and not _bos_katman_mi(k.kod)
     }
@@ -505,7 +662,6 @@ def gemini_katman_revize(
         else:
             guncel_katmanlar.append(dict(k))
 
-    # 3) Gerçekten geometrik işlem yapan yeni katman varsa ekle (sahte 'pass' katmanlarını reddet)
     if not hedef_katman_id:
         for ek in rev.eklenen_katmanlar:
             if _bos_katman_mi(ek.kod):
@@ -516,7 +672,7 @@ def gemini_katman_revize(
                     "ad": ek.ad,
                     "aciklama": ek.aciklama,
                     "aktif": True,
-                    "kilitli": False,  # Yeni katman açık başlar; kullanıcı beğendiğinde kilitler
+                    "kilitli": False,
                     "kod": ek.kod,
                 }
             )
@@ -532,13 +688,16 @@ def gemini_katman_revize(
             if deneme == 2:
                 raise RuntimeError(f"Revizyon kodu çalıştırılamadı (önceki modeliniz korundu): {e}")
             son_katman = guncel_katmanlar[-1]
+            onceki_ozet = [{"id": k["id"], "ad": k["ad"], "kod": k["kod"]} for k in guncel_katmanlar[:-1]]
             duz_istek = (
-                f"Son katman çalıştırılırken şu hatayı verdi:\n{e}\n"
+                f"Son katman çalıştırılırken şu hatayı verdi:\n{e}\n\n"
+                f"PARÇA BAĞLAMI:\n{baglam_metni}\n\n"
+                f"ÖNCEKİ KATMANLAR (SALT OKUNUR):\n{json.dumps(onceki_ozet, ensure_ascii=False)}\n\n"
                 f"PARAMETRELER: {json.dumps(param_sozluk, ensure_ascii=False)}\n"
-                f"KATMAN KODU:\n```python\n{son_katman['kod']}\n```\n"
-                "Lütfen bu katmanın `def adim(parca, p):` kodunu düzelt."
+                f"HATALI KATMAN KODU:\n```python\n{son_katman['kod']}\n```\n"
+                "Görseldeki geometriye sadık kalarak bu katmanın `def adim(parca, p):` kodunu düzelt."
             )
-            duz, model_adi = _gemini_cagir([duz_istek], KatmanDuzeltme, SISTEM_YONERGESI, 0.1)
+            duz, model_adi = _gemini_cagir([duz_istek, tarama_im], KatmanDuzeltme, SISTEM_YONERGESI, 0.1)
             guncel_katmanlar[-1]["kod"] = duz.kod
 
     assert cad_sonuc is not None
@@ -549,6 +708,8 @@ def gemini_katman_revize(
     if degisen_param_adlari:
         ozet_not += f" (Güncellenen tahminler: {', '.join(degisen_param_adlari)})"
 
+    taslak["eksen_ozeti"] = eksen_ozeti
+    taslak["ai_baglam_ozeti"] = baglam_raporu
     taslak["katmanlar"] = guncel_katmanlar
     taslak["parametreler"] = guncel_paramlar
     taslak["cad_sonuc"] = cad_sonuc
