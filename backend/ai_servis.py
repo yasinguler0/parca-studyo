@@ -29,14 +29,15 @@ from backend.projeler import simdi_iso
 
 KOK_DIZIN = Path(__file__).resolve().parent.parent
 ENV_YOLU = KOK_DIZIN / ".env"
-VARSAYILAN_MODEL = "gemini-2.5-pro"
+VARSAYILAN_MODEL = "gemini-2.5-flash"
+YEDEK_MODELLER = ["gemini-2.5-flash", "gemini-3.8-flash"]
 
 
 class ParametreOgesi(BaseModel):
     id: str = Field(description="snake_case benzersiz anahtar (örn: govde_boy, delik_1_x, delik_1_cap)")
     ad: str = Field(description="Kullanıcının anlayacağı kısa Türkçe ad")
     aciklama: str = Field(description="Parçada tam nerenin ölçüleceğini anlatan sade Türkçe açıklama")
-    deger_mm: float = Field(gt=0, description="Taramadan okunan tahmini başlangıç değeri (mm)")
+    deger_mm: float = Field(description="Taramadan okunan tahmini başlangıç değeri (mm, sıfırdan büyük pozitif sayı)")
     kategori: str = Field(description="dis_boyut | delik | pim | konum | kenar | diger")
     olcum_yontemi: str = Field(description="Örn: Dijital kumpas dış çenesiyle / iç çenesiyle / derinlik çubuğuyla")
 
@@ -110,18 +111,22 @@ KESİN KURALLAR:
    örneğin sol kenardan X mesafesi: delik_1_sol_mesafe > 0, kodda x = -p["govde_boy"]/2 + p["delik_1_sol_mesafe"]).
 2. VARSAYIMLAR: Yalnızca taramada birbirine çok yakın görünen özellikler için "Eşit mi?" sorusu ekle;
    bariz farklı olanlar için eşitlik varsayma.
-3. BUILD123D KOD KURALLARI:
+3. BUILD123D KOD KURALLARI (ÇOK ÖNEMLİ — KESİN UYULMALI):
    - Kod `from build123d import *` ile başlamalı.
-   - `def model_uret(p: dict):` fonksiyonunu tanımlamalı ve `Part` nesnesi döndürmeli.
-   - Parça tabanı Z=0, merkezi X=0, Y=0 olacak şekilde yerleştir:
-     `Box(p["govde_boy"], p["govde_en"], p["govde_kalinlik"], align=(Align.CENTER, Align.CENTER, Align.MIN))`
-   - Delik veya kademeli delik açarken: `Cylinder(..., align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)`
-     kullanmak `CounterBoreHole` yön/yüzey seçimi hatalarından daha güvenlidir.
-     Örnek kademeli delik (üstten açılan):
-     - Alt boydan boya delik: `with Locations((x, y, -0.1)): Cylinder(radius=p["..."]/2, height=p["govde_kalinlik"]+0.2, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)`
-     - Üst geniş yuva: `with Locations((x, y, p["govde_kalinlik"] - p["..._derinlik"])): Cylinder(radius=p["..._ust_cap"]/2, height=p["..._derinlik"]+0.2, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)`
+   - `def model_uret(p: dict):` fonksiyonunun içi MUTLAKA `with BuildPart() as parca:` bloğu ile yazılmalı ve `return parca.part` döndürmelidir! (`with BuildPart()` olmadan `mode=Mode.SUBTRACT` çalışmaz ve delikler açılmaz!)
+   - Örnek iskelet:
+     ```python
+     from build123d import *
+
+     def model_uret(p: dict):
+         with BuildPart() as parca:
+             Box(p["govde_boy"], p["govde_en"], p["govde_kalinlik"], align=(Align.CENTER, Align.CENTER, Align.MIN))
+             with Locations((-p["govde_boy"]/2 + p["delik_1_sol_mesafe"], 0, -0.1)):
+                 Cylinder(radius=p["delik_1_cap"]/2, height=p["govde_kalinlik"]+0.2, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)
+         return parca.part
+     ```
+   - Kademeli delik (üstte geniş yuva + altta dar delik) varsa üst yuvayı da aynı `with BuildPart() as parca:` içinde `z = p["govde_kalinlik"] - p["..._derinlik"]` konumundan `mode=Mode.SUBTRACT` ile çıkar.
    - Kod içinde sabit gömülü ölçü bırakma; tüm sayılar `p["<id>"]` sözlüğünden gelsin.
-   - `fillet` kullanırsan yarıçapı güvenli sınırda tut (veya başlangıç taslağında aşırı karmaşık fillet yüzünden çökme riskini azalt).
 4. DİL: Tüm metinler sade Türkçe olsun. Tüm ölçüler başlangıçta tahmindir; kesinlik iddiasında bulunma.
 """
 
@@ -172,19 +177,36 @@ def gemini_ile_analiz_et(
         "Bu parçayı analiz et, her özellik için bağımsız parametreler ve çalışabilir `build123d` kodu üret."
     )
 
-    istemci = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
-    model_adi = durum["model"]
-
-    yanit = istemci.models.generate_content(
-        model=model_adi,
-        contents=[istek_metni, *goruntuler],
-        config=types.GenerateContentConfig(
-            system_instruction=SISTEM_YONERGESI,
-            response_mime_type="application/json",
-            response_schema=TaslakCiktisi,
-            temperature=0.2,
-        ),
+    istemci = genai.Client(
+        api_key=os.getenv("GEMINI_API_KEY"),
+        http_options=types.HttpOptions(timeout=75000),
     )
+    aday_modeller = [durum["model"]] + [m for m in YEDEK_MODELLER if m != durum["model"]]
+    yanit = None
+    model_adi = durum["model"]
+    son_api_hatasi = None
+    for m in aday_modeller:
+        try:
+            yanit = istemci.models.generate_content(
+                model=m,
+                contents=[istek_metni, *goruntuler],
+                config=types.GenerateContentConfig(
+                    system_instruction=SISTEM_YONERGESI,
+                    response_mime_type="application/json",
+                    response_schema=TaslakCiktisi,
+                    temperature=0.2,
+                ),
+            )
+            model_adi = m
+            break
+        except Exception as e:
+            son_api_hatasi = e
+            hata_metni = str(e)
+            if "503" in hata_metni or "404" in hata_metni or "UNAVAILABLE" in hata_metni or "NOT_FOUND" in hata_metni:
+                continue
+            raise
+    if yanit is None:
+        raise RuntimeError(f"Gemini servisi şu an yanıt vermiyor: {son_api_hatasi}")
     cikti: TaslakCiktisi = yanit.parsed
     if cikti is None:
         cikti = TaslakCiktisi.model_validate_json(yanit.text)

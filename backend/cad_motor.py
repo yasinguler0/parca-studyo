@@ -29,6 +29,12 @@ try:
     parametreler = json.loads(param_yolu.read_text(encoding="utf-8"))
     kaynak = kod_yolu.read_text(encoding="utf-8")
 
+    if "Mode.SUBTRACT" in kaynak and "BuildPart" not in kaynak:
+        raise RuntimeError(
+            "Kodda Mode.SUBTRACT kullanılmış ama 'with BuildPart() as parca:' bloğu yok; "
+            "tüm Box ve Cylinder işlemleri 'with BuildPart() as parca:' içinde olmalı ve 'return parca.part' dönmelidir."
+        )
+
     ortam = {"__builtins__": __builtins__}
     exec(compile(kaynak, str(kod_yolu), "exec"), ortam, ortam)
 
