@@ -1,4 +1,9 @@
-# Proje: Parça Tersine Mühendislik Uygulaması (Plan v2.1)
+# Proje: Parça Tersine Mühendislik Uygulaması (Plan v3)
+
+## Amaç
+Küçük plastik (özellikle motosiklet) parçalarının fotoğraflarından 3D taslak çıkaran, AI desteğiyle
+parçanın yapısını anlayıp kullanıcıya hangi ölçüyü alacağını adım adım soran ve sonunda
+basılabilir bir deneme modeli üreten Mac uygulaması. Varsayılan yazıcı/malzeme: Qidi Q2 + ASA.
 
 ## İlkeler
 - Türkçe ve sade anlatım; teknik terimler ilk kullanıldığında açıklanır.
@@ -7,17 +12,31 @@
 - Emin olunmayan API ve kütüphane özellikleri resmî belgeden doğrulanır.
 - Sahte veri, sahte doğruluk değeri veya çalışmayan boş buton konulmaz.
 - Test edilmeyen özelliğe "çalışıyor" denmez.
+- Kullanıcıyı gereksiz uyarı ve yönlendirmelerle yormayan sade iş akışı.
+
+## Ana akış
+Bol ve kaliteli fotoğraf → 3D tarama → AI ile parçayı anlama → sistemin sorduğu ölçüleri alma
+→ AI desteğiyle basılabilir deneme modeline dönüştürme.
+- **AI önerir → tarama kontrol eder → kumpas kesinleştirir.**
+- Tüm değerler başlangıçta **Tahmin (kırmızı)**; ölçüldükçe **Ölçüldü (yeşil)**; ölçülemeyenler **Baskıyla denenecek (sarı)**.
 
 ## Mimari (Hibrit)
 - **Arayüz (Three.js) + Sunucu (Python 3.12 + FastAPI):** Mac üzerinde yerel (`localhost`).
-- **Tarama Motoru:** Varsayılan olarak yerel **Apple Object Capture** (`RealityKit PhotogrammetrySession`, Swift CLI — `scanner/`). Mimari gerektiğinde başka bir motorla değiştirilebilir şekilde soyutlanır.
-- **Geometri Analizi ve Altlık İşleme:** Yerelde zemin/kâğıt düzlemini otomatik kesip atar; kareli kâğıt (örn. 5 mm kare) kullanıldıysa dokudan ön-ölçek tahmin eder; parçanın ana eksenlerini bulup ilk referans okunu (A ↔ B) otomatik yerleştirir.
-- **Belirsizlik Odaklı Ölçüm ve AI Katmanı:** Modeldeki tüm ölçüler ve varsayımlar başlangıçta **Tahmin/Varsayım (kırmızı)** listesindedir. Sistem (geometri analizi + bulut görsel AI) kullanıcıya nerenin nasıl ölçüleceğini elindeki ekipmanlara göre adım adım sorar; kullanıcı ölçüp girdikçe değer **Ölçüldü (yeşil)** olur ve `build123d` ile temiz, pürüzsüz CAD modeli üretilir. Ölçülemeyen yerler **Baskıyla denenecek (sarı)** olarak işaretlenir. Manuel nokta seçme/düzeltme her zaman yedek olarak açıktır.
-- **Gizlilik ve Anahtarlar:** API anahtarları koda yazılmaz, `.env` içinde tutulur ve `.gitignore` ile dışarıda bırakılır.
+- **Tarama:** Yerel Apple Object Capture (`scanner/`, Swift komut satırı programı); sunucu arka planda çalıştırır.
+- **Geometri:** Otomatik zemin/kâğıt temizleme, kareli altlıktan ön ölçek, otomatik A ↔ B önerisi.
+- **AI (bulut):** Fotoğraf + tarama görüntülerinden parça yapısını ve tasarım niyetini çıkarma,
+  `build123d` taslak kodu üretme, baskıya hazırlama. Sağlayıcı ve ücret başlamadan önce onaylanır.
+- **Veri:** Her parça `data/projeler/<id>/` altında ayrı klasör (fotoğraflar, önizlemeler, tarama, ölçek, cetvel).
+- **Gizlilik:** API anahtarları `.env` içinde; fotoğraf/tarama/veri dosyaları `.gitignore` ile depoya girmez.
 
 ## Aşamalar
-1. **Tamamlandı:** Yerel Apple Object Capture tarama motoru (`scanner/`), 47 gerçek fotoğrafla doğrulama ve bulut maliyet karşılaştırması.
-2. **Aktif:** Three.js 3D görüntüleyici, otomatik zemin (kâğıt) temizleme, kareli kâğıttan (5 mm) ön-ölçek tahmini, otomatik A ↔ B dış kenar önerisi ve elle iki noktalı ölçekleme.
-3. Proje klasörleri, fotoğraflı proje kartlarıyla ana ekran, "Yeni parça" akışı, bulanık/eksik açı fotoğraf kontrolü ve arayüzden tarama başlatma.
-4. Belirsizlik odaklı adım adım otomatik soru-cevap ölçüm döngüsü (Geometri analizi + Bulut AI + Ekipmanlarım + `build123d` pürüzsüz CAD üretimi + manuel düzeltme). *(Bulut AI sağlayıcısı ve ücreti başlamadan önce onaylanacak.)*
-5. Sürümler/geri alma, deneme parçası (bölgesel kesit), baskı günlüğü, malzeme tolerans payı ve dışa aktarma (STL, STEP, ZIP).
+1. **Tamamlandı:** Yerel tarama motoru (`scanner/`), 47 gerçek fotoğrafla doğrulama.
+2. **Tamamlandı:** 3D görüntüleyici, otomatik zemin temizleme, otomatik A ↔ B, kareli altlıktan ön ölçek, elle ölçekleme.
+3. **Aktif:** Proje klasörleri, fotoğraflı proje kartlarıyla ana ekran, "Yeni parça", fotoğraf yükleme,
+   arayüzden tarama başlatma ve ilerleme takibi, 3D görünümde **iki nokta arası mesafe ölçen cetvel**.
+4. **AI analizi:** Fotoğraflar + tarama görüntüleri → parça yapısı ve varsayımlar → `build123d` taslak modeli (tüm değerler tahmin).
+5. **Ölçüm döngüsü:** CAD ile tarama arasındaki farkın otomatik kontrolü, sistemin öncelik sırasıyla ölçü sorması,
+   ölçüldükçe yeşile dönme, elle düzeltme, ekipman listesi.
+6. **AI ile baskıya hazırlama:** Q2/ASA toleransı, deneme parçası (seçili bölge), STL/STEP/ZIP dışa aktarma, sürüm geçmişi.
+
+Sonraya kalanlar: simetri, parça kütüphanesi, eğri yüzeyli parçalar için hibrit model.

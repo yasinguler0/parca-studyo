@@ -1,26 +1,27 @@
 """
-Parça Stüdyosu — Aşama 2 Sunucusu (FastAPI)
+Parça Stüdyosu — Sunucu (FastAPI) — Aşama 3
 
 Görevleri:
-1. Web arayüzünü (HTML, CSS, JS, yerel Three.js dosyaları) sunmak.
-2. Aktif tarama klasöründeki gerçek OBJ modelini analiz edip altlık kâğıdını otomatik
-   temizlemek (`temiz_*.obj`), parçanın en uzun dış kenarına otomatik A-B referans
-   noktaları önermek ve hem temiz hem ham modeli sunmak.
-3. Kareli kâğıt (örn. 1 kare = 5 mm) kullanıldıysa kâğıt dokusundan 2D FFT ile
-   otomatik ön ölçek tahmin etmek ("durum": "tahmin" olarak işaretlenir) veya
-   kullanıcının kumpas/cetvel ölçüsünü ("durum": "olculdu") `olcek.json`a kaydetmek.
+1. Web arayüzünü ve yerel Three.js dosyalarını sunmak.
+2. Proje klasörlerini yönetmek (oluşturma, listeleme, yeniden adlandırma, silme).
+3. Fotoğraf yükleme/silme ve macOS 'sips' ile küçük önizlemeler üretmek.
+4. Swift tarama programını (Apple Object Capture) arka planda çalıştırıp ilerlemesini raporlamak.
+5. Taramayı analiz edip altlık kâğıdını temizlemek; ölçeği (A-B veya kareli altlık) ve
+   cetvel ölçümlerini proje klasörüne kaydetmek.
 """
 
 from __future__ import annotations
 
-import json
 import math
+import secrets
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -30,53 +31,105 @@ from backend.geometri import (
     kareli_kagit_olcegi_bul,
     taramayi_analiz_et_ve_temizle,
 )
+from backend.projeler import (
+    ProjeDeposu,
+    TaramaYoneticisi,
+    guvenli_dosya_adi,
+    json_oku,
+    json_yaz,
+    kucuk_resim_uret,
+    simdi_iso,
+    tarama_obj_var_mi,
+)
 
 KOK_DIZIN = Path(__file__).resolve().parent.parent
 ARAYUZ_DIZIN = KOK_DIZIN / "frontend"
 VERI_DIZIN = KOK_DIZIN / "data"
-VARSAYILAN_TARAMA = VERI_DIZIN / "aktif_tarama"
-ASAMA1_ORNEK = KOK_DIZIN.parent / "parca-tarama" / "ornek_sonuc"
-AYAR_DOSYASI = VERI_DIZIN / "oturum.json"
+PROJE_DIZIN = VERI_DIZIN / "projeler"
+ESKI_ORNEK = VERI_DIZIN / "aktif_tarama"
+TARAYICI = KOK_DIZIN / "scanner" / ".build" / "release" / "parca-tarama"
+TARAMA_DOSYA_UZANTILARI = {".obj", ".mtl", ".png", ".jpg", ".jpeg", ".webp"}
 
-IZINLI_UZANTILAR = {".obj", ".mtl", ".png", ".jpg", ".jpeg", ".webp"}
+depo = ProjeDeposu(PROJE_DIZIN)
 
 
-def aktif_klasor_kaydet(yol: Path) -> None:
-    VERI_DIZIN.mkdir(parents=True, exist_ok=True)
-    AYAR_DOSYASI.write_text(
-        json.dumps({"aktif_klasor": str(yol.resolve())}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
+def _tarama_sonrasi(klasor: Path) -> None:
+    taramayi_analiz_et_ve_temizle(klasor, zorla=True)
+
+
+tarayici = TaramaYoneticisi(depo, TARAYICI, _tarama_sonrasi)
+
+
+def eski_ornegi_projeye_tasi() -> None:
+    """Aşama 2'deki tek örnek taramayı (data/aktif_tarama) ilk açılışta bir projeye dönüştürür."""
+    if depo.kimlikler():
+        return
+    if not (ESKI_ORNEK.is_dir() and kaynak_obj_bul(ESKI_ORNEK)):
+        return
+    pid = depo.olustur("Test parçası — rulman yuvası")
+    shutil.copytree(ESKI_ORNEK, depo.tarama_klasoru(pid))
+    depo.meta_guncelle(
+        pid,
+        son_tarama={
+            "basarili": True,
+            "tarih": simdi_iso(),
+            "detay": "medium",
+            "not": "Aşama 1 komut satırı taramasından aktarıldı.",
+        },
     )
 
 
-def baslangic_klasoru_hazirla() -> Path:
-    VERI_DIZIN.mkdir(parents=True, exist_ok=True)
-    if AYAR_DOSYASI.exists():
-        try:
-            kayit = json.loads(AYAR_DOSYASI.read_text(encoding="utf-8"))
-            yol = Path(kayit.get("aktif_klasor", "")).expanduser().resolve()
-            if yol.is_dir() and kaynak_obj_bul(yol) is not None:
-                return yol
-        except Exception:
-            pass
-
-    if not VARSAYILAN_TARAMA.exists() and ASAMA1_ORNEK.is_dir():
-        shutil.copytree(ASAMA1_ORNEK, VARSAYILAN_TARAMA)
-    else:
-        VARSAYILAN_TARAMA.mkdir(parents=True, exist_ok=True)
-
-    aktif_klasor_kaydet(VARSAYILAN_TARAMA)
-    return VARSAYILAN_TARAMA
+eski_ornegi_projeye_tasi()
 
 
-AKTIF_KLASOR: Path = baslangic_klasoru_hazirla()
+# ---------------------------------------------------------------- yardımcılar
+def proje_yolu(pid: str) -> Path:
+    try:
+        return depo.yol(pid)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Proje bulunamadı.")
+
+
+def ozet(pid: str) -> dict:
+    proje_yolu(pid)
+    return depo.ozet(pid, tarayici.canli_durum(pid))
+
+
+def tarama_suruyorsa_engelle(pid: str) -> None:
+    if tarayici.calisan_proje() == pid:
+        raise HTTPException(
+            status_code=409,
+            detail="Bu projede tarama sürüyor. Bitmesini bekleyin veya taramayı iptal edin.",
+        )
+
+
+def tarama_klasoru_gerekli(pid: str) -> Path:
+    proje_yolu(pid)
+    klasor = depo.tarama_klasoru(pid)
+    if not tarama_obj_var_mi(klasor):
+        raise HTTPException(
+            status_code=404,
+            detail="Bu projede henüz 3D tarama yok. Önce Tarama adımını tamamlayın.",
+        )
+    return klasor
+
+
+def foto_listesi(pid: str) -> list[dict]:
+    liste = []
+    for f in depo.fotograflar(pid):
+        kucuk_var = depo.kucuk_yolu(pid, f.name).exists()
+        liste.append(
+            {
+                "ad": f.name,
+                "boyut": f.stat().st_size,
+                "kucuk_url": f"/api/projeler/{pid}/kucuk/{quote(f.name)}" if kucuk_var else None,
+            }
+        )
+    return liste
 
 
 def belirsizlik_listesi_uret(analiz: dict, olcek: Optional[dict]) -> list[dict]:
-    """
-    Modeldeki her ana ölçünün 'Ölçüldü' (yeşil) mü yoksa 'Tahmin / Varsayım' (kırmızı)
-    mı olduğunu açıkça listeler. Ölçülmeyen hiçbir değer kesin gösterilmez.
-    """
+    """Ana ölçülerin 'Ölçüldü' mü yoksa 'Tahmin' mi olduğunu açıkça listeler."""
     boy_br, en_br, yuk_br = analiz["parca_ham_boyut"]
     katsayi = olcek["olcek_katsayisi"] if olcek else None
     olcek_kesin_mi = bool(olcek and olcek.get("durum") == "olculdu")
@@ -109,7 +162,6 @@ def belirsizlik_listesi_uret(analiz: dict, olcek: Optional[dict]) -> list[dict]:
                 "etiket": "İlk ölçü bekleniyor",
             }
         )
-
     liste.append(
         {
             "ad": "Parça dış genişliği",
@@ -129,42 +181,29 @@ def belirsizlik_listesi_uret(analiz: dict, olcek: Optional[dict]) -> list[dict]:
     return liste
 
 
-def tarama_bilgisi_oku(klasor: Path) -> dict:
-    kaynak_obj = kaynak_obj_bul(klasor)
-    if kaynak_obj is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Bu klasörde .obj dosyası bulunamadı: {klasor}",
-        )
+def model_bilgisi(pid: str) -> dict:
+    klasor = tarama_klasoru_gerekli(pid)
+    kaynak = kaynak_obj_bul(klasor)
+    assert kaynak is not None
+    try:
+        analiz = taramayi_analiz_et_ve_temizle(klasor)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=f"Tarama analiz edilemedi: {e}")
 
-    analiz = taramayi_analiz_et_ve_temizle(klasor)
-    aday_mtl = kaynak_obj.with_suffix(".mtl")
-    if not aday_mtl.exists():
-        mtller = sorted(klasor.glob("*.mtl"))
-        aday_mtl = mtller[0] if mtller else None
+    mtl = kaynak.with_suffix(".mtl")
+    if not mtl.exists():
+        adaylar = sorted(klasor.glob("*.mtl"))
+        mtl = adaylar[0] if adaylar else None
 
-    olcek_yolu = klasor / "olcek.json"
-    olcek_verisi = None
-    if olcek_yolu.exists():
-        try:
-            olcek_verisi = json.loads(olcek_yolu.read_text(encoding="utf-8"))
-        except Exception:
-            olcek_verisi = None
-
-    temiz_obj_adi = analiz["temiz_obj"]
+    olcek = json_oku(klasor / "olcek.json", None)
+    taban = f"/api/projeler/{pid}/tarama-dosya/"
     return {
-        "klasor_yolu": str(klasor),
-        "klasor_adi": klasor.name,
-        "obj_dosyasi": kaynak_obj.name,
-        "temiz_obj_dosyasi": temiz_obj_adi,
-        "mtl_dosyasi": aday_mtl.name if aday_mtl and aday_mtl.exists() else None,
-        "ham_obj_url": f"/api/tarama/dosya/{kaynak_obj.name}",
-        "temiz_obj_url": f"/api/tarama/dosya/{temiz_obj_adi}",
-        "mtl_url": (
-            f"/api/tarama/dosya/{aday_mtl.name}"
-            if aday_mtl and aday_mtl.exists()
-            else None
-        ),
+        "proje_id": pid,
+        "obj_dosyasi": kaynak.name,
+        "dosya_taban_url": taban,
+        "ham_obj_url": taban + quote(kaynak.name),
+        "temiz_obj_url": taban + quote(analiz["temiz_obj"]),
+        "mtl_url": taban + quote(mtl.name) if mtl and mtl.exists() else None,
         "zemin_temizlendi": analiz["zemin_temizlendi"],
         "ham_kose_sayisi": analiz["ham_kose_sayisi"],
         "ham_ucgen_sayisi": analiz["ham_ucgen_sayisi"],
@@ -172,9 +211,26 @@ def tarama_bilgisi_oku(klasor: Path) -> dict:
         "temiz_ucgen_sayisi": analiz["temiz_ucgen_sayisi"],
         "parca_ham_boyut": analiz["parca_ham_boyut"],
         "onerilen_ab": analiz["onerilen_ab"],
-        "olcek": olcek_verisi,
-        "belirsizlikler": belirsizlik_listesi_uret(analiz, olcek_verisi),
+        "olcek": olcek,
+        "belirsizlikler": belirsizlik_listesi_uret(analiz, olcek),
+        "cetvel": json_oku(klasor / "cetvel.json", []),
     }
+
+
+def nokta_dogrula(*degerler: float) -> None:
+    if not all(math.isfinite(v) for v in degerler):
+        raise HTTPException(status_code=400, detail="Geçersiz sayısal değer gönderildi.")
+
+
+# ---------------------------------------------------------------- istek modelleri
+class ProjeIstegi(BaseModel):
+    ad: str = Field(..., min_length=1, max_length=80)
+
+
+class TaramaIstegi(BaseModel):
+    detay: str = "medium"
+    hassas: bool = True
+    sirali: bool = True
 
 
 class OlcekIstegi(BaseModel):
@@ -188,11 +244,12 @@ class KareliAltlikIstegi(BaseModel):
     kare_mm: float = Field(default=5.0, gt=0.5, le=100.0)
 
 
-class KlasorDegistirIstegi(BaseModel):
-    klasor_yolu: str
+class CetvelIstegi(BaseModel):
+    nokta_1: list[float] = Field(..., min_length=3, max_length=3)
+    nokta_2: list[float] = Field(..., min_length=3, max_length=3)
 
 
-app = FastAPI(title="Parça Stüdyosu API", version="0.2.1")
+app = FastAPI(title="Parça Stüdyosu API", version="0.3.0")
 app.mount("/static", StaticFiles(directory=str(ARAYUZ_DIZIN)), name="static")
 
 
@@ -201,113 +258,259 @@ def ana_sayfa() -> FileResponse:
     return FileResponse(ARAYUZ_DIZIN / "index.html")
 
 
-@app.get("/api/tarama")
-def tarama_getir() -> dict:
-    return tarama_bilgisi_oku(AKTIF_KLASOR)
+# ---------------------------------------------------------------- projeler
+@app.get("/api/projeler")
+def projeleri_listele() -> dict:
+    liste = [depo.ozet(pid, tarayici.canli_durum(pid)) for pid in depo.kimlikler()]
+    liste.sort(key=lambda p: p.get("guncelleme") or "", reverse=True)
+    return {"projeler": liste}
 
 
-@app.get("/api/tarama/dosya/{dosya_adi}")
-def tarama_dosyasi_sun(dosya_adi: str) -> FileResponse:
-    if "/" in dosya_adi or "\\" in dosya_adi or ".." in dosya_adi:
+@app.post("/api/projeler")
+def proje_olustur(istek: ProjeIstegi) -> dict:
+    pid = depo.olustur(istek.ad)
+    return ozet(pid)
+
+
+@app.get("/api/projeler/{pid}")
+def proje_getir(pid: str) -> dict:
+    return ozet(pid)
+
+
+@app.patch("/api/projeler/{pid}")
+def proje_yeniden_adlandir(pid: str, istek: ProjeIstegi) -> dict:
+    proje_yolu(pid)
+    depo.meta_guncelle(pid, ad=istek.ad.strip()[:80] or "Adsız parça")
+    return ozet(pid)
+
+
+@app.delete("/api/projeler/{pid}")
+def proje_sil(pid: str) -> dict:
+    proje_yolu(pid)
+    tarama_suruyorsa_engelle(pid)
+    depo.sil(pid)
+    return {"silindi": pid}
+
+
+# ---------------------------------------------------------------- fotoğraflar
+@app.get("/api/projeler/{pid}/fotograflar")
+def fotograflari_listele(pid: str) -> dict:
+    proje_yolu(pid)
+    return {"fotograflar": foto_listesi(pid)}
+
+
+@app.post("/api/projeler/{pid}/fotograflar")
+def fotograf_yukle(pid: str, dosyalar: list[UploadFile] = File(...)) -> dict:
+    proje_yolu(pid)
+    tarama_suruyorsa_engelle(pid)
+    kaydedilen: list[str] = []
+    reddedilen: list[dict] = []
+    for d in dosyalar:
+        try:
+            kaydedilen.append(depo.fotograf_kaydet(pid, d.filename or "", d.file))
+        except ValueError as e:
+            reddedilen.append({"ad": d.filename, "neden": str(e)})
+
+    foto_klasoru = proje_yolu(pid) / "fotograflar"
+    with ThreadPoolExecutor(max_workers=4) as havuz:
+        sonuclar = list(
+            havuz.map(
+                lambda ad: kucuk_resim_uret(foto_klasoru / ad, depo.kucuk_yolu(pid, ad)),
+                kaydedilen,
+            )
+        )
+    onizlemesiz = [ad for ad, ok in zip(kaydedilen, sonuclar) if not ok]
+    if kaydedilen:
+        depo.dokun(pid)
+    return {
+        "kaydedilen": kaydedilen,
+        "reddedilen": reddedilen,
+        "onizlemesiz": onizlemesiz,
+        "fotograflar": foto_listesi(pid),
+        "proje": ozet(pid),
+    }
+
+
+@app.delete("/api/projeler/{pid}/fotograflar/{ad}")
+def fotograf_sil(pid: str, ad: str) -> dict:
+    proje_yolu(pid)
+    tarama_suruyorsa_engelle(pid)
+    try:
+        depo.fotograf_sil(pid, ad)
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(status_code=404, detail="Fotoğraf bulunamadı.")
+    depo.dokun(pid)
+    return {"fotograflar": foto_listesi(pid), "proje": ozet(pid)}
+
+
+@app.get("/api/projeler/{pid}/kucuk/{ad}")
+def kucuk_resim(pid: str, ad: str) -> FileResponse:
+    proje_yolu(pid)
+    try:
+        ad = guvenli_dosya_adi(ad)
+    except ValueError:
         raise HTTPException(status_code=400, detail="Geçersiz dosya adı.")
-    hedef = (AKTIF_KLASOR / dosya_adi).resolve()
-    if hedef.parent != AKTIF_KLASOR.resolve() or not hedef.is_file():
-        raise HTTPException(status_code=404, detail=f"Dosya bulunamadı: {dosya_adi}")
-    if hedef.suffix.lower() not in IZINLI_UZANTILAR:
+    kucuk = depo.kucuk_yolu(pid, ad)
+    if not kucuk.exists():
+        foto = proje_yolu(pid) / "fotograflar" / ad
+        if not (foto.is_file() and kucuk_resim_uret(foto, kucuk)):
+            raise HTTPException(status_code=404, detail="Önizleme bulunamadı.")
+    return FileResponse(kucuk, media_type="image/jpeg")
+
+
+# ---------------------------------------------------------------- tarama
+@app.post("/api/projeler/{pid}/tarama")
+def tarama_baslat(pid: str, istek: TaramaIstegi) -> dict:
+    proje_yolu(pid)
+    try:
+        return tarayici.baslat(pid, istek.detay, istek.hassas, istek.sirali)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+@app.get("/api/projeler/{pid}/tarama/durum")
+def tarama_durumu(pid: str) -> dict:
+    proje_yolu(pid)
+    canli = tarayici.canli_durum(pid)
+    if canli:
+        return canli
+    return {"calisiyor": False, "gunluk": [], "sonuc": depo.meta(pid).get("son_tarama")}
+
+
+@app.post("/api/projeler/{pid}/tarama/iptal")
+def tarama_iptal(pid: str) -> dict:
+    proje_yolu(pid)
+    try:
+        tarayici.iptal(pid)
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return tarama_durumu(pid)
+
+
+@app.get("/api/projeler/{pid}/model")
+def model_getir(pid: str) -> dict:
+    return model_bilgisi(pid)
+
+
+@app.get("/api/projeler/{pid}/tarama-dosya/{ad}")
+def tarama_dosyasi(pid: str, ad: str) -> FileResponse:
+    klasor = tarama_klasoru_gerekli(pid)
+    try:
+        ad = guvenli_dosya_adi(ad)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Geçersiz dosya adı.")
+    hedef = (klasor / ad).resolve()
+    if hedef.parent != klasor.resolve() or not hedef.is_file():
+        raise HTTPException(status_code=404, detail=f"Dosya bulunamadı: {ad}")
+    if hedef.suffix.lower() not in TARAMA_DOSYA_UZANTILARI:
         raise HTTPException(status_code=403, detail="Bu dosya türüne izin verilmiyor.")
     return FileResponse(hedef)
 
 
-@app.post("/api/tarama/klasor")
-def tarama_klasoru_degistir(istek: KlasorDegistirIstegi) -> dict:
-    global AKTIF_KLASOR
-    yeni_yol = Path(istek.klasor_yolu.strip()).expanduser().resolve()
-    if not yeni_yol.is_dir():
-        raise HTTPException(status_code=400, detail=f"Klasör bulunamadı: {yeni_yol}")
-    if kaynak_obj_bul(yeni_yol) is None:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Seçilen klasörde .obj uzantılı 3D model yok: {yeni_yol}",
-        )
-    AKTIF_KLASOR = yeni_yol
-    aktif_klasor_kaydet(AKTIF_KLASOR)
-    return tarama_bilgisi_oku(AKTIF_KLASOR)
-
-
-@app.post("/api/olcek")
-def olcek_kaydet(istek: OlcekIstegi) -> dict:
+# ---------------------------------------------------------------- ölçek
+@app.post("/api/projeler/{pid}/olcek")
+def olcek_kaydet(pid: str, istek: OlcekIstegi) -> dict:
+    klasor = tarama_klasoru_gerekli(pid)
     ax, ay, az = istek.nokta_a
     bx, by, bz = istek.nokta_b
-    if not all(
-        math.isfinite(v) for v in (ax, ay, az, bx, by, bz, istek.gercek_mesafe_mm)
-    ):
-        raise HTTPException(status_code=400, detail="Geçersiz sayısal değer gönderildi.")
-
-    ham_mesafe = math.sqrt((bx - ax) ** 2 + (by - ay) ** 2 + (bz - az) ** 2)
-    if ham_mesafe < 1e-6:
-        raise HTTPException(
-            status_code=400,
-            detail="A ve B noktaları birbirine çok yakın veya aynı nokta.",
-        )
-
-    katsayi = istek.gercek_mesafe_mm / ham_mesafe
-    kayit = {
-        "nokta_a": [round(ax, 6), round(ay, 6), round(az, 6)],
-        "nokta_b": [round(bx, 6), round(by, 6), round(bz, 6)],
-        "ham_mesafe": round(ham_mesafe, 6),
-        "gercek_mesafe_mm": round(istek.gercek_mesafe_mm, 4),
-        "olcek_katsayisi": round(katsayi, 6),
-        "aciklama": (istek.aciklama or "").strip()[:120],
-        "durum": "olculdu",
-        "kaynak": "kullanici_olcumu",
-        "guncellenme_zamani": datetime.now(timezone.utc).isoformat(),
-    }
-
-    olcek_yolu = AKTIF_KLASOR / "olcek.json"
-    gecici_yol = AKTIF_KLASOR / "olcek.json.tmp"
-    gecici_yol.write_text(json.dumps(kayit, ensure_ascii=False, indent=2), encoding="utf-8")
-    gecici_yol.replace(olcek_yolu)
-
-    return tarama_bilgisi_oku(AKTIF_KLASOR)
+    nokta_dogrula(ax, ay, az, bx, by, bz, istek.gercek_mesafe_mm)
+    ham = math.dist(istek.nokta_a, istek.nokta_b)
+    if ham < 1e-6:
+        raise HTTPException(status_code=400, detail="A ve B noktaları birbirine çok yakın veya aynı nokta.")
+    json_yaz(
+        klasor / "olcek.json",
+        {
+            "nokta_a": [round(v, 6) for v in istek.nokta_a],
+            "nokta_b": [round(v, 6) for v in istek.nokta_b],
+            "ham_mesafe": round(ham, 6),
+            "gercek_mesafe_mm": round(istek.gercek_mesafe_mm, 4),
+            "olcek_katsayisi": round(istek.gercek_mesafe_mm / ham, 6),
+            "aciklama": (istek.aciklama or "").strip()[:120],
+            "durum": "olculdu",
+            "kaynak": "kullanici_olcumu",
+            "guncellenme_zamani": simdi_iso(),
+        },
+    )
+    depo.dokun(pid)
+    return model_bilgisi(pid)
 
 
-@app.post("/api/olcek/kareli-kagit")
-def kareli_kagit_olcekle(istek: KareliAltlikIstegi) -> dict:
+@app.post("/api/projeler/{pid}/olcek/kareli-kagit")
+def kareli_kagit_olcekle(pid: str, istek: KareliAltlikIstegi) -> dict:
+    klasor = tarama_klasoru_gerekli(pid)
     try:
-        analiz = taramayi_analiz_et_ve_temizle(AKTIF_KLASOR)
-        bulgu = kareli_kagit_olcegi_bul(AKTIF_KLASOR, kare_mm=istek.kare_mm)
+        analiz = taramayi_analiz_et_ve_temizle(klasor)
+        bulgu = kareli_kagit_olcegi_bul(klasor, kare_mm=istek.kare_mm)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-
     onerilen = analiz["onerilen_ab"]
     katsayi = bulgu["olcek_katsayisi"]
-    tahmini_ab_mm = round(onerilen["ham_mesafe"] * katsayi, 2)
-
-    kayit = {
-        "nokta_a": onerilen["nokta_a"],
-        "nokta_b": onerilen["nokta_b"],
-        "ham_mesafe": onerilen["ham_mesafe"],
-        "gercek_mesafe_mm": tahmini_ab_mm,
-        "olcek_katsayisi": katsayi,
-        "aciklama": f"Kareli altlık ({istek.kare_mm:g} mm kare) ön tahmini",
-        "durum": "tahmin",
-        "kaynak": "kareli_kagit",
-        "kare_mm": bulgu["kare_mm"],
-        "sinyal_orani": bulgu["sinyal_orani"],
-        "guncellenme_zamani": datetime.now(timezone.utc).isoformat(),
-    }
-
-    olcek_yolu = AKTIF_KLASOR / "olcek.json"
-    gecici_yol = AKTIF_KLASOR / "olcek.json.tmp"
-    gecici_yol.write_text(json.dumps(kayit, ensure_ascii=False, indent=2), encoding="utf-8")
-    gecici_yol.replace(olcek_yolu)
-
-    return tarama_bilgisi_oku(AKTIF_KLASOR)
+    json_yaz(
+        klasor / "olcek.json",
+        {
+            "nokta_a": onerilen["nokta_a"],
+            "nokta_b": onerilen["nokta_b"],
+            "ham_mesafe": onerilen["ham_mesafe"],
+            "gercek_mesafe_mm": round(onerilen["ham_mesafe"] * katsayi, 2),
+            "olcek_katsayisi": katsayi,
+            "aciklama": f"Kareli altlık ({istek.kare_mm:g} mm kare) ön tahmini",
+            "durum": "tahmin",
+            "kaynak": "kareli_kagit",
+            "kare_mm": bulgu["kare_mm"],
+            "sinyal_orani": bulgu["sinyal_orani"],
+            "guncellenme_zamani": simdi_iso(),
+        },
+    )
+    depo.dokun(pid)
+    return model_bilgisi(pid)
 
 
-@app.delete("/api/olcek")
-def olcek_sifirla() -> dict:
-    olcek_yolu = AKTIF_KLASOR / "olcek.json"
-    if olcek_yolu.exists():
-        olcek_yolu.unlink()
-    return tarama_bilgisi_oku(AKTIF_KLASOR)
+@app.delete("/api/projeler/{pid}/olcek")
+def olcek_sifirla(pid: str) -> dict:
+    klasor = tarama_klasoru_gerekli(pid)
+    (klasor / "olcek.json").unlink(missing_ok=True)
+    depo.dokun(pid)
+    return model_bilgisi(pid)
+
+
+# ---------------------------------------------------------------- cetvel
+@app.post("/api/projeler/{pid}/cetvel")
+def cetvel_ekle(pid: str, istek: CetvelIstegi) -> dict:
+    klasor = tarama_klasoru_gerekli(pid)
+    nokta_dogrula(*istek.nokta_1, *istek.nokta_2)
+    ham = math.dist(istek.nokta_1, istek.nokta_2)
+    if ham < 1e-6:
+        raise HTTPException(status_code=400, detail="İki nokta aynı; farklı iki noktaya tıklayın.")
+    liste = json_oku(klasor / "cetvel.json", [])
+    liste.append(
+        {
+            "id": secrets.token_hex(4),
+            "no": max((o.get("no", 0) for o in liste), default=0) + 1,
+            "nokta_1": [round(v, 6) for v in istek.nokta_1],
+            "nokta_2": [round(v, 6) for v in istek.nokta_2],
+            "ham_mesafe": round(ham, 6),
+            "tarih": simdi_iso(),
+        }
+    )
+    json_yaz(klasor / "cetvel.json", liste)
+    depo.dokun(pid)
+    return {"cetvel": liste}
+
+
+@app.delete("/api/projeler/{pid}/cetvel/{olcum_id}")
+def cetvel_sil(pid: str, olcum_id: str) -> dict:
+    klasor = tarama_klasoru_gerekli(pid)
+    liste = [o for o in json_oku(klasor / "cetvel.json", []) if o.get("id") != olcum_id]
+    json_yaz(klasor / "cetvel.json", liste)
+    depo.dokun(pid)
+    return {"cetvel": liste}
+
+
+@app.delete("/api/projeler/{pid}/cetvel")
+def cetvel_temizle(pid: str) -> dict:
+    klasor = tarama_klasoru_gerekli(pid)
+    json_yaz(klasor / "cetvel.json", [])
+    depo.dokun(pid)
+    return {"cetvel": []}
