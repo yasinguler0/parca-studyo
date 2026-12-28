@@ -1251,3 +1251,33 @@ a.adim-oge:not(.pasif):hover {
   border: 1px solid var(--renk-kenarlik);
   margin-top: var(--bosluk-2);
 }
+
+/* --- Aşama 5: Adım Adım Ölçü Rehberi, Katmanlar ve Ekipmanlar --- */
+.siradaki-kart {
+  border-color: var(--renk-vurgu-kenar);
+  background: linear-gradient(180deg, rgba(249, 115, 22, 0.08), var(--renk-zemin-kart));
+}
+
+.siradaki-baslik {
+  font-size: var(--yazi-orta);
+  font-weight: 700;
+  color: var(--renk-yazi-ana);
+  margin-bottom: 4px;
+}
+
+.katman-oge {
+  background: var(--renk-zemin-girdi);
+  border: 1px solid var(--renk-kenarlik);
+  border-radius: var(--ose-kucuk);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ekipman-listesi {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 8px;
+}

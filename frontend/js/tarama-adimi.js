@@ -39,7 +39,7 @@ export class TaramaAdimi {
     this.el.btnBaslat.addEventListener("click", () => this.baslat());
     this.el.btnIptal.addEventListener("click", () => this.iptal());
     this.el.btnOlcegeGec.addEventListener("click", () => {
-      if (this.uyg.proje) location.hash = `#/proje/${this.uyg.proje.id}/olcek`;
+      if (this.uyg.proje) location.hash = `#/proje/${this.uyg.proje.id}/olcum`;
     });
   }
 

@@ -1,9 +1,10 @@
-# Proje: Parça Tersine Mühendislik Uygulaması (Plan v3)
+# Proje: Parça Tersine Mühendislik Uygulaması (Plan v3.1)
 
 ## Amaç
 Küçük plastik (özellikle motosiklet) parçalarının fotoğraflarından 3D taslak çıkaran, AI desteğiyle
-parçanın yapısını anlayıp kullanıcıya hangi ölçüyü alacağını adım adım soran ve sonunda
-basılabilir bir deneme modeli üreten Mac uygulaması. Varsayılan yazıcı/malzeme: Qidi Q2 + ASA.
+parçanın yapısını **katmanlı (özellik bazlı)** CAD olarak kuran, kullanıcıya ölçüleri doğrudan CAD
+üzerinden adım adım soran ve önceki çalışan kısımları bozmadan bölgesel düzeltme yapabilen Mac uygulaması.
+Varsayılan yazıcı/malzeme: Qidi Q2 + ASA.
 
 ## İlkeler
 - Türkçe ve sade anlatım; teknik terimler ilk kullanıldığında açıklanır.
@@ -12,31 +13,23 @@ basılabilir bir deneme modeli üreten Mac uygulaması. Varsayılan yazıcı/mal
 - Emin olunmayan API ve kütüphane özellikleri resmî belgeden doğrulanır.
 - Sahte veri, sahte doğruluk değeri veya çalışmayan boş buton konulmaz.
 - Test edilmeyen özelliğe "çalışıyor" denmez.
-- Kullanıcıyı gereksiz uyarı ve yönlendirmelerle yormayan sade iş akışı.
 
 ## Ana akış
-Bol ve kaliteli fotoğraf → 3D tarama → AI ile parçayı anlama → sistemin sorduğu ölçüleri alma
-→ AI desteğiyle basılabilir deneme modeline dönüştürme.
-- **AI önerir → tarama kontrol eder → kumpas kesinleştirir.**
-- Tüm değerler başlangıçta **Tahmin (kırmızı)**; ölçüldükçe **Ölçüldü (yeşil)**; ölçülemeyenler **Baskıyla denenecek (sarı)**.
-
-## Mimari (Hibrit)
-- **Arayüz (Three.js) + Sunucu (Python 3.12 + FastAPI):** Mac üzerinde yerel (`localhost`).
-- **Tarama:** Yerel Apple Object Capture (`scanner/`, Swift komut satırı programı); sunucu arka planda çalıştırır.
-- **Geometri:** Otomatik zemin/kâğıt temizleme, kareli altlıktan ön ölçek, otomatik A ↔ B önerisi.
-- **AI (bulut):** Fotoğraf + tarama görüntülerinden parça yapısını ve tasarım niyetini çıkarma,
-  `build123d` taslak kodu üretme, baskıya hazırlama. Sağlayıcı ve ücret başlamadan önce onaylanır.
-- **Veri:** Her parça `data/projeler/<id>/` altında ayrı klasör (fotoğraflar, önizlemeler, tarama, ölçek, cetvel).
-- **Gizlilik:** API anahtarları `.env` içinde; fotoğraf/tarama/veri dosyaları `.gitignore` ile depoya girmez.
+Fotoğraf → 3D Tarama → **Doğrudan 4. CAD Taslak ve Adım Adım Ölçüm** *(3. Ölçek & Cetvel isteğe bağlı
+yan araç olarak her zaman açıktır; kareli altlık varsa ön ölçek otomatik alınır)* → **Katmanlı Bozmadan
+Düzeltme** → AI desteğiyle basılabilir deneme modeline dönüştürme.
+- **Katmanlı CAD Kuralı:** Model tek blok kod değil, sıralı özellik katmanlarından (`1. Ana Gövde`,
+  `2. Delikler`, `3. Rulman Basamakları`...) oluşur. Bir bölgeyi düzeltmek veya yeni özellik eklemek
+  istendiğinde önceki kilitli katmanların tek bir satırına bile dokunulmaz; bir yeri düzeltirken diğer yer bozulmaz.
+- **Ölçü Durumu:** Tüm değerler başlangıçta **Tahmin (kırmızı)**; ölçüldükçe **Ölçüldü (yeşil)**;
+  ölçülemeyenler **Baskıyla denenecek (sarı)**.
 
 ## Aşamalar
-1. **Tamamlandı:** Yerel tarama motoru (`scanner/`), 47 gerçek fotoğrafla doğrulama.
-2. **Tamamlandı:** 3D görüntüleyici, otomatik zemin temizleme, otomatik A ↔ B, kareli altlıktan ön ölçek, elle ölçekleme.
-3. **Aktif:** Proje klasörleri, fotoğraflı proje kartlarıyla ana ekran, "Yeni parça", fotoğraf yükleme,
-   arayüzden tarama başlatma ve ilerleme takibi, 3D görünümde **iki nokta arası mesafe ölçen cetvel**.
-4. **AI analizi:** Fotoğraflar + tarama görüntüleri → parça yapısı ve varsayımlar → `build123d` taslak modeli (tüm değerler tahmin).
-5. **Ölçüm döngüsü:** CAD ile tarama arasındaki farkın otomatik kontrolü, sistemin öncelik sırasıyla ölçü sorması,
-   ölçüldükçe yeşile dönme, elle düzeltme, ekipman listesi.
-6. **AI ile baskıya hazırlama:** Q2/ASA toleransı, deneme parçası (seçili bölge), STL/STEP/ZIP dışa aktarma, sürüm geçmişi.
-
-Sonraya kalanlar: simetri, parça kütüphanesi, eğri yüzeyli parçalar için hibrit model.
+1. **Tamamlandı:** Yerel Apple Object Capture tarama motoru (`scanner/`), 47 gerçek fotoğrafla doğrulama.
+2. **Tamamlandı:** 3D görüntüleyici, otomatik zemin temizleme, otomatik A ↔ B, 5 mm kareli altlıktan ön ölçek.
+3. **Tamamlandı:** Proje klasörleri, ana ekran, fotoğraf yükleme, arayüzden tarama, 3D Cetvel.
+4. **Tamamlandı:** Gemini API + bağımsız parametreli `build123d` taslak üretimi ve yan yana 3D görünüm.
+5. **Aktif:** Katmanlı (bozmadan) AI CAD revizyonu, CAD–tarama fark kontrolü (`scipy` KD-Tree),
+   doğrudan CAD üzerinden adım adım ölçü sorma döngüsü ve "Ekipmanlarım" listesi.
+6. **Baskıya hazırlama ve dışa aktarma:** Q2/ASA tolerans payı, seçili bölge deneme parçası,
+   baskı günlüğü, sürüm geçmişi ve STL/STEP/ZIP dışa aktarma.

@@ -49,7 +49,7 @@ let aktifAdim = null;
 let rotaSayaci = 0;
 
 function varsayilanAdim(p) {
-  if (p.tarama_var) return "olcek";
+  if (p.tarama_var) return "olcum";
   if (p.foto_sayisi > 0) return "tarama";
   return "fotograf";
 }

@@ -155,7 +155,7 @@
               <span id="tarama-sonuc-rozet" class="rozet rozet-notr">-</span>
             </div>
             <div id="tarama-sonuc-icerik"></div>
-            <button id="btn-olcege-gec" type="button" class="dugme dugme-ana" hidden>Ölçek Adımına Geç →</button>
+            <button id="btn-olcege-gec" type="button" class="dugme dugme-ana" hidden>CAD ve Ölçüm Adımına Geç →</button>
           </div>
         </div>
       </div>
@@ -328,6 +328,51 @@
       </main>
 
       <aside class="sag-panel">
+        <!-- Adım adım ölçüm rehberi -->
+        <section id="siradaki-olcu-karti" class="panel-kart siradaki-kart" hidden>
+          <div class="kart-baslik">
+            <h2>Sıradaki Ölçü</h2>
+            <span id="olcu-ilerleme-rozet" class="rozet rozet-tahmin">-</span>
+          </div>
+          <div id="siradaki-olcu-icerik"></div>
+        </section>
+
+        <!-- Bozmadan katmanlı düzeltme -->
+        <section id="katman-karti" class="panel-kart" hidden>
+          <div class="kart-baslik">
+            <h2>Özellik Katmanları (Bozmadan Düzelt)</h2>
+          </div>
+          <p class="yardimci-yazi">
+            Önceki katmanlar kilitlidir. Yeni bir özellik (ör. rulman basamağı) eklediğinizde veya tek
+            katmanı düzelttiğinizde diğer yerler bozulmaz.
+          </p>
+          <div id="hedef-katman-notu" class="bildirim-kutusu bildirim-bilgi" hidden></div>
+          <textarea
+            id="girdi-revize"
+            rows="2"
+            class="metin-girdi"
+            placeholder="Örn: 3 deliğin üstüne 22 mm çapında, 5 mm derinliğinde rulman basamağı ekle"
+          ></textarea>
+          <div class="nokta-secim-satiri iki-sutun">
+            <button id="btn-revize-uygula" type="button" class="dugme dugme-ana dugme-kucuk">
+              Bozmadan Ekle / Düzelt
+            </button>
+            <button id="btn-revize-iptal" type="button" class="dugme dugme-kucuk" hidden>
+              Hedefi Temizle
+            </button>
+          </div>
+          <ul id="katman-listesi" class="belirsizlik-listesi"></ul>
+        </section>
+
+        <!-- CAD - Tarama fark kontrolü -->
+        <section id="sapma-karti" class="panel-kart" hidden>
+          <div class="kart-baslik">
+            <h2>CAD – Tarama Fark Kontrolü</h2>
+            <span id="sapma-rozet" class="rozet rozet-notr">-</span>
+          </div>
+          <div id="sapma-icerik" class="yardimci-yazi"></div>
+        </section>
+
         <section id="ai-ozet-karti" class="panel-kart" hidden>
           <div class="kart-baslik"><h2>Parça Özeti</h2></div>
           <p id="ai-ozet-metin" class="yardimci-yazi"></p>
@@ -341,10 +386,16 @@
         </section>
 
         <section id="ai-param-karti" class="panel-kart" hidden>
-          <div class="kart-baslik"><h2>Bağımsız Parametreler</h2></div>
+          <div class="kart-baslik"><h2>Tüm Bağımsız Parametreler</h2></div>
           <p class="yardimci-yazi">Ölçtüğünüz her değerde sağdaki 3D CAD modeli yerelde anında güncellenir.</p>
           <ul id="ai-param-listesi" class="belirsizlik-listesi"></ul>
         </section>
+
+        <details id="ekipman-karti" class="panel-kart">
+          <summary class="kod-ozet-baslik">Ekipmanlarım (Ölçüm Aletlerim)</summary>
+          <p class="yardimci-yazi" style="margin-top: 6px">İşaretli aletlere göre ölçüm yöntemi önerilir.</p>
+          <div id="ekipman-listesi" class="ekipman-listesi"></div>
+        </details>
 
         <details id="ai-kod-karti" class="panel-kart" hidden>
           <summary class="kod-ozet-baslik">Üretilen build123d Kodu ve 4 Açılı Görsel</summary>

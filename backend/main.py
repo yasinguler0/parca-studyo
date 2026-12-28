@@ -26,8 +26,17 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from backend.ai_servis import ai_durum, gemini_ile_analiz_et
-from backend.cad_motor import cad_model_uret
+from backend.ai_servis import (
+    ai_durum,
+    gemini_ile_analiz_et,
+    gemini_katman_revize,
+    taslak_katmanlara_gecir,
+)
+from backend.cad_motor import (
+    cad_tarama_farki_hesapla,
+    katmanlari_birlestir_kod,
+    katmanli_cad_uret,
+)
 from backend.geometri import (
     kaynak_obj_bul,
     kareli_kagit_olcegi_bul,
@@ -518,14 +527,49 @@ def cetvel_temizle(pid: str) -> dict:
     return {"cetvel": []}
 
 
-# ---------------------------------------------------------------- Aşama 4: AI Analiz ve CAD Taslak
+# ---------------------------------------------------------------- Aşama 4 & 5: AI Analiz, Katmanlı CAD ve Ekipmanlar
+EKIPMAN_DOSYASI = VERI_DIZIN / "ekipmanlar.json"
+TUM_EKIPMANLAR = [
+    "Dijital kumpas",
+    "Cetvel",
+    "Tarayıcı",
+    "Kâğıt-kalem",
+    "Oyun hamuru",
+    "Radyüs mastarı",
+    "Profil tarağı",
+    "Diş tarağı",
+]
+
+
+def ekipmanlari_oku() -> list[str]:
+    kayit = json_oku(EKIPMAN_DOSYASI, None)
+    if isinstance(kayit, list) and kayit:
+        return [str(x) for x in kayit if x in TUM_EKIPMANLAR]
+    return ["Dijital kumpas", "Cetvel"]
+
+
+class EkipmanIstegi(BaseModel):
+    secili: list[str]
+
+
 class AiAnalizIstegi(BaseModel):
     ek_not: str = Field(default="", max_length=500)
+
+
+class KatmanRevizeIstegi(BaseModel):
+    duzeltme: str = Field(..., min_length=3, max_length=600)
+    hedef_katman_id: Optional[str] = Field(default=None)
+
+
+class KatmanDurumIstegi(BaseModel):
+    aktif: Optional[bool] = None
+    kilitli: Optional[bool] = None
 
 
 class ParametreGuncelleIstegi(BaseModel):
     deger_mm: float = Field(..., gt=0)
     durum: str = Field(default="olculdu")  # "olculdu" | "tahmin" | "deneme"
+    alet: Optional[str] = Field(default=None)
 
 
 class VarsayimKararIstegi(BaseModel):
@@ -534,18 +578,21 @@ class VarsayimKararIstegi(BaseModel):
 
 def _cad_taslak_yaniti(pid: str, taslak: Optional[dict]) -> dict:
     durum = ai_durum()
+    ekipman = {"tum": TUM_EKIPMANLAR, "secili": ekipmanlari_oku()}
     if not taslak:
-        return {"ai": durum, "taslak": None}
+        return {"ai": durum, "ekipmanlar": ekipman, "taslak": None}
+    taslak = taslak_katmanlara_gecir(dict(taslak))
     cad_taban = f"/api/projeler/{pid}/cad-dosya/"
     stl_ad = (taslak.get("cad_sonuc") or {}).get("stl_dosyasi")
     step_ad = (taslak.get("cad_sonuc") or {}).get("step_dosyasi")
     kopya = {
         **taslak,
+        "build123d_kodu": katmanlari_birlestir_kod(taslak.get("katmanlar", [])),
         "stl_url": f"{cad_taban}{stl_ad}?t={quote(taslak.get('tarih', ''))}" if stl_ad else None,
         "step_url": f"{cad_taban}{step_ad}" if step_ad else None,
         "ozet_gorsel_url": f"{cad_taban}tarama_4aci.png?t={quote(taslak.get('tarih', ''))}",
     }
-    return {"ai": durum, "taslak": kopya}
+    return {"ai": durum, "ekipmanlar": ekipman, "taslak": kopya}
 
 
 @app.get("/api/ai/durum")
@@ -553,10 +600,31 @@ def ai_durum_getir() -> dict:
     return ai_durum()
 
 
+@app.get("/api/ekipmanlar")
+def ekipmanlari_getir() -> dict:
+    return {"tum": TUM_EKIPMANLAR, "secili": ekipmanlari_oku()}
+
+
+@app.put("/api/ekipmanlar")
+def ekipmanlari_kaydet(istek: EkipmanIstegi) -> dict:
+    temiz = [x for x in istek.secili if x in TUM_EKIPMANLAR]
+    json_yaz(EKIPMAN_DOSYASI, temiz)
+    return {"tum": TUM_EKIPMANLAR, "secili": temiz}
+
+
 @app.get("/api/projeler/{pid}/cad")
 def cad_taslak_getir(pid: str) -> dict:
     p = proje_yolu(pid)
-    taslak = json_oku(p / "cad" / "taslak.json", None)
+    taslak_yolu = p / "cad" / "taslak.json"
+    taslak = json_oku(taslak_yolu, None)
+    if taslak and taslak.get("sapma") is None:
+        tarama_dir = depo.tarama_klasoru(pid)
+        olcek = json_oku(tarama_dir / "olcek.json", None)
+        katsayi = olcek.get("olcek_katsayisi") if olcek else None
+        stl_ad = (taslak.get("cad_sonuc") or {}).get("stl_dosyasi")
+        if katsayi and stl_ad:
+            taslak["sapma"] = cad_tarama_farki_hesapla(tarama_dir, p / "cad" / stl_ad, katsayi)
+            json_yaz(taslak_yolu, taslak)
     return _cad_taslak_yaniti(pid, taslak)
 
 
@@ -565,9 +633,32 @@ def cad_ai_analiz_baslat(pid: str, istek: AiAnalizIstegi) -> dict:
     p = proje_yolu(pid)
     tarama_dir = tarama_klasoru_gerekli(pid)
     olcek = json_oku(tarama_dir / "olcek.json", None)
+    # Henüz ölçek yoksa ve kareli kâğıt varsa sessizce 5 mm ön ölçek dene
+    if not olcek:
+        try:
+            bulgu = kareli_kagit_olcegi_bul(tarama_dir, kare_mm=5.0)
+            analiz = taramayi_analiz_et_ve_temizle(tarama_dir)
+            onerilen = analiz["onerilen_ab"]
+            katsayi = bulgu["olcek_katsayisi"]
+            olcek = {
+                "nokta_a": onerilen["nokta_a"],
+                "nokta_b": onerilen["nokta_b"],
+                "ham_mesafe": onerilen["ham_mesafe"],
+                "gercek_mesafe_mm": round(onerilen["ham_mesafe"] * katsayi, 2),
+                "olcek_katsayisi": katsayi,
+                "aciklama": "Kareli altlık (5 mm kare) otomatik ön tahmini",
+                "durum": "tahmin",
+                "kaynak": "kareli_kagit",
+                "guncellenme_zamani": simdi_iso(),
+            }
+            json_yaz(tarama_dir / "olcek.json", olcek)
+        except Exception:
+            olcek = None
     katsayi = olcek.get("olcek_katsayisi") if olcek else None
     try:
-        taslak = gemini_ile_analiz_et(p, tarama_dir, katsayi, ek_not=istek.ek_not)
+        taslak = gemini_ile_analiz_et(
+            p, tarama_dir, katsayi, ek_not=istek.ek_not, ekipmanlar=ekipmanlari_oku()
+        )
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -578,11 +669,100 @@ def cad_ai_analiz_baslat(pid: str, istek: AiAnalizIstegi) -> dict:
     return _cad_taslak_yaniti(pid, taslak)
 
 
+@app.post("/api/projeler/{pid}/cad/revize")
+def cad_katman_revize_et(pid: str, istek: KatmanRevizeIstegi) -> dict:
+    p = proje_yolu(pid)
+    tarama_dir = tarama_klasoru_gerekli(pid)
+    taslak_yolu = p / "cad" / "taslak.json"
+    taslak = json_oku(taslak_yolu, None)
+    if not taslak:
+        raise HTTPException(status_code=404, detail="Önce ilk AI taslak modelini oluşturun.")
+    olcek = json_oku(tarama_dir / "olcek.json", None)
+    katsayi = olcek.get("olcek_katsayisi") if olcek else None
+    try:
+        yeni_taslak = gemini_katman_revize(
+            p,
+            tarama_dir,
+            taslak,
+            katsayi,
+            duzeltme_istegi=istek.duzeltme,
+            hedef_katman_id=istek.hedef_katman_id,
+            ekipmanlar=ekipmanlari_oku(),
+        )
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Katman revizyonunda hata oluştu: {e}")
+
+    json_yaz(taslak_yolu, yeni_taslak)
+    depo.dokun(pid)
+    return _cad_taslak_yaniti(pid, yeni_taslak)
+
+
+def _katmanlarla_yeniden_uret(pid: str, p: Path, taslak: dict) -> dict:
+    tarama_dir = tarama_klasoru_gerekli(pid)
+    taslak = taslak_katmanlara_gecir(taslak)
+    param_sozluk = {o["id"]: float(o["deger_mm"]) for o in taslak.get("parametreler", [])}
+    try:
+        cad_sonuc = katmanli_cad_uret(taslak["katmanlar"], param_sozluk, p / "cad")
+    except RuntimeError as e:
+        raise HTTPException(
+            status_code=422,
+            detail=f"3D CAD modeli yeniden üretilemedi: {e}",
+        )
+    olcek = json_oku(tarama_dir / "olcek.json", None)
+    katsayi = olcek.get("olcek_katsayisi") if olcek else None
+    taslak["cad_sonuc"] = cad_sonuc
+    taslak["sapma"] = cad_tarama_farki_hesapla(tarama_dir, p / "cad" / cad_sonuc["stl_dosyasi"], katsayi)
+    taslak["tarih"] = simdi_iso()
+    json_yaz(p / "cad" / "taslak.json", taslak)
+    depo.dokun(pid)
+    return _cad_taslak_yaniti(pid, taslak)
+
+
+@app.patch("/api/projeler/{pid}/cad/katman/{katman_id}")
+def cad_katman_durum_guncelle(pid: str, katman_id: str, istek: KatmanDurumIstegi) -> dict:
+    p = proje_yolu(pid)
+    taslak = json_oku(p / "cad" / "taslak.json", None)
+    if not taslak:
+        raise HTTPException(status_code=404, detail="Önce AI taslak modeli oluşturun.")
+    taslak = taslak_katmanlara_gecir(taslak)
+    bulundu = False
+    for k in taslak["katmanlar"]:
+        if k["id"] == katman_id:
+            if istek.aktif is not None:
+                k["aktif"] = istek.aktif
+            if istek.kilitli is not None:
+                k["kilitli"] = istek.kilitli
+            bulundu = True
+            break
+    if not bulundu:
+        raise HTTPException(status_code=404, detail="Katman bulunamadı.")
+    if not any(k.get("aktif", True) for k in taslak["katmanlar"]):
+        raise HTTPException(status_code=400, detail="En az bir katman aktif kalmalıdır.")
+    return _katmanlarla_yeniden_uret(pid, p, taslak)
+
+
+@app.delete("/api/projeler/{pid}/cad/katman/{katman_id}")
+def cad_katman_sil(pid: str, katman_id: str) -> dict:
+    p = proje_yolu(pid)
+    taslak = json_oku(p / "cad" / "taslak.json", None)
+    if not taslak:
+        raise HTTPException(status_code=404, detail="Önce AI taslak modeli oluşturun.")
+    taslak = taslak_katmanlara_gecir(taslak)
+    if len(taslak["katmanlar"]) <= 1:
+        raise HTTPException(status_code=400, detail="Son kalan ana katman silinemez.")
+    yeni = [k for k in taslak["katmanlar"] if k["id"] != katman_id]
+    if len(yeni) == len(taslak["katmanlar"]):
+        raise HTTPException(status_code=404, detail="Katman bulunamadı.")
+    taslak["katmanlar"] = yeni
+    return _katmanlarla_yeniden_uret(pid, p, taslak)
+
+
 @app.patch("/api/projeler/{pid}/cad/parametre/{param_id}")
 def cad_parametre_guncelle(pid: str, param_id: str, istek: ParametreGuncelleIstegi) -> dict:
     p = proje_yolu(pid)
-    taslak_yolu = p / "cad" / "taslak.json"
-    taslak = json_oku(taslak_yolu, None)
+    taslak = json_oku(p / "cad" / "taslak.json", None)
     if not taslak:
         raise HTTPException(status_code=404, detail="Önce AI taslak modeli oluşturun.")
     if istek.durum not in {"olculdu", "tahmin", "deneme"}:
@@ -593,25 +773,14 @@ def cad_parametre_guncelle(pid: str, param_id: str, istek: ParametreGuncelleIste
         if oge["id"] == param_id:
             oge["deger_mm"] = round(float(istek.deger_mm), 3)
             oge["durum"] = istek.durum
+            if istek.alet:
+                oge["kullanilan_alet"] = istek.alet
             bulundu = True
             break
     if not bulundu:
         raise HTTPException(status_code=404, detail=f"Parametre bulunamadı: {param_id}")
 
-    param_sozluk = {o["id"]: float(o["deger_mm"]) for o in taslak["parametreler"]}
-    try:
-        cad_sonuc = cad_model_uret(taslak["build123d_kodu"], param_sozluk, p / "cad")
-    except RuntimeError as e:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Yeni ölçüyle 3D CAD modeli üretilemedi (geometri çakışması olabilir): {e}",
-        )
-
-    taslak["cad_sonuc"] = cad_sonuc
-    taslak["tarih"] = simdi_iso()
-    json_yaz(taslak_yolu, taslak)
-    depo.dokun(pid)
-    return _cad_taslak_yaniti(pid, taslak)
+    return _katmanlarla_yeniden_uret(pid, p, taslak)
 
 
 @app.patch("/api/projeler/{pid}/cad/varsayim/{varsayim_id}")
