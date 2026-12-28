@@ -176,6 +176,7 @@ def proje_ai_baglami_hazirla(
     parca_aciklamasi = (proje_meta.get("aciklama") or "").strip()
     olcek = json_oku(tarama_klasoru / "olcek.json", None)
     cetvel = json_oku(tarama_klasoru / "cetvel.json", [])
+    baski_gunlugu = json_oku(proje_klasoru / "baski_gunlugu.json", [])
 
     satirlar = [
         f"PARÇA ADI: {parca_adi}",
@@ -238,6 +239,16 @@ def proje_ai_baglami_hazirla(
     aletler = ekipmanlar if ekipmanlar else ["Dijital kumpas", "Cetvel"]
     satirlar.append("KULLANICININ ELİNDEKİ ÖLÇÜM ALETLERİ (yalnızca bunlara uygun yöntem öner): " + ", ".join(aletler))
 
+    # Baskı günlüğü geri bildirimleri (deneme baskılarında sıkı/gevşek kalan yerler)
+    baski_notlari = []
+    if isinstance(baski_gunlugu, list) and baski_gunlugu:
+        for kayit in baski_gunlugu[-3:]:
+            sonuc_etiket = kayit.get("sonuc_metni") or kayit.get("sonuc") or "-"
+            not_metni = (kayit.get("notlar") or "").strip()
+            malz = kayit.get("malzeme") or "ASA"
+            baski_notlari.append(f"[{malz} -> {sonuc_etiket}] {not_metni}".strip())
+        satirlar.append("ÖNCEKİ DENEME BASKISI GÜNLÜĞÜ (revizyonda dikkate al): " + " | ".join(baski_notlari))
+
     # Mevcut taslak varsa sapma ve varsayım kararları
     onayli_varsayimlar = []
     reddedilen_varsayimlar = []
@@ -273,6 +284,7 @@ def proje_ai_baglami_hazirla(
         "tespit_edilen_alt_delik_sayisi": len((oyuk or {}).get("boydan_boya_delikler") or []),
         "cad_tarama_sapmasi": sapma_metni,
         "ekipmanlar": aletler,
+        "baski_gunlugu_kayit_sayisi": len(baski_gunlugu) if isinstance(baski_gunlugu, list) else 0,
         "onaylanan_varsayim_sayisi": len(onayli_varsayimlar),
         "reddedilen_varsayim_sayisi": len(reddedilen_varsayimlar),
     }

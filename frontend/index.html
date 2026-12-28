@@ -67,10 +67,7 @@
         <a class="adim-oge" data-adim="tarama"><span class="adim-sol"><span class="adim-no">2</span> Tarama</span></a>
         <a class="adim-oge" data-adim="olcek"><span class="adim-sol"><span class="adim-no">3</span> Ölçek</span></a>
         <a class="adim-oge" data-adim="olcum"><span class="adim-sol"><span class="adim-no">4</span> Ölçüm</span></a>
-        <span class="adim-oge pasif" title="Aşama 6'da eklenecek">
-          <span class="adim-sol"><span class="adim-no">5</span> Dışa Aktar</span>
-          <span class="asama-notu">Aşama 6</span>
-        </span>
+        <a class="adim-oge" data-adim="disa-aktar"><span class="adim-sol"><span class="adim-no">5</span> Dışa Aktar</span></a>
       </nav>
       <div id="proje-bilgi" class="sol-alt-bilgi"></div>
     </aside>
@@ -291,7 +288,12 @@
             <h1>4. AI Taslak ve Ölçüm (Yan Yana Karşılaştırma)</h1>
             <p>Solda 3D tarama referansı, sağda Gemini + build123d ile üretilen pürüzsüz CAD taslağı.</p>
           </div>
-          <span id="ai-durum-rozet" class="rozet rozet-notr">Kontrol ediliyor</span>
+          <div class="baslik-eylemler" style="align-items:center">
+            <span id="ai-durum-rozet" class="rozet rozet-notr">Kontrol ediliyor</span>
+            <a id="btn-disa-aktara-gec" class="dugme dugme-ana dugme-kucuk" style="text-decoration:none" hidden>
+              5. Baskı &amp; Dışa Aktar →
+            </a>
+          </div>
         </div>
 
         <div id="ai-anahtar-uyari" class="bildirim-kutusu bildirim-uyari" hidden></div>
@@ -408,6 +410,209 @@
             <img id="ai-cad-gorsel" class="ozet-gorsel-onizleme" alt="Mevcut CAD 4 açılı" hidden />
           </div>
           <pre id="ai-kod-icerik" class="gunluk-kutusu"></pre>
+        </details>
+      </aside>
+    </section>
+
+    <!-- ---------- 5. BASKIYA HAZIRLAMA VE DIŞA AKTAR ---------- -->
+    <section id="adim-disa-aktar" class="adim-olcek-duzen" hidden>
+      <div id="disa-bos-durum" class="bos-durum" style="grid-column: 1 / -1; align-self: center" hidden>
+        <h2>Henüz CAD Taslağı Yok</h2>
+        <p>Baskı toleransı uygulamak ve STL/STEP dışa aktarmak için önce 4. Ölçüm adımında CAD taslağını oluşturun.</p>
+        <button id="btn-disa-olcume-don" type="button" class="dugme dugme-ana" style="margin-top:12px">
+          ← 4. Ölçüm Adımına Dön
+        </button>
+      </div>
+
+      <main id="disa-ana-icerik" class="orta-sahne-bolumu">
+        <div class="sahne-baslik-satiri">
+          <div>
+            <h1>5. Baskıya Hazırlama, Tolerans ve Dışa Aktar</h1>
+            <p>
+              4. adımdaki gerçek kumpas ölçüleri korunur; Qidi Q2 / ASA çekme ve delik-pim geçme payları yalnızca
+              baskı dosyasına uygulanır.
+            </p>
+          </div>
+        </div>
+
+        <div id="disa-olcu-uyari" class="bildirim-kutusu" style="margin-bottom:8px" hidden></div>
+        <div id="disa-bildirim" class="bildirim-kutusu" style="margin-bottom:8px" hidden></div>
+
+        <div class="sahne-cerceve">
+          <div id="disa-aktif-etiket" class="sahne-etiket-kose">Önizleme: Baskıya Hazır Model</div>
+          <div class="sahne-arac-cubugu sahne-arac-alt-sol" role="toolbar" aria-label="Kamera açıları">
+            <button type="button" class="arac-dugme" data-disa-kamera="izometrik">İzometrik</button>
+            <button type="button" class="arac-dugme" data-disa-kamera="ust">Üst</button>
+            <button type="button" class="arac-dugme" data-disa-kamera="on">Ön</button>
+            <button type="button" class="arac-dugme" data-disa-kamera="yan">Yan</button>
+          </div>
+          <div class="sahne-arac-cubugu sahne-arac-sag">
+            <button type="button" class="arac-dugme" id="btn-disa-kutu-goster">Kesim Kutusunu Göster</button>
+            <button type="button" class="arac-dugme" id="btn-disa-tel">Tel Kafes</button>
+          </div>
+          <div id="disa-canvas" class="mini-canvas"></div>
+        </div>
+      </main>
+
+      <aside id="disa-sag-panel" class="sag-panel">
+        <!-- 1. İndirme Kartı -->
+        <section class="panel-kart siradaki-kart">
+          <div class="kart-baslik">
+            <h2>Dosyaları Dışa Aktar</h2>
+            <span class="rozet rozet-olculdu">STL • STEP • ZIP</span>
+          </div>
+          <div id="disa-boyut-bilgi" class="deger-kod" style="font-size:12px"></div>
+          <div class="indir-izgara">
+            <a id="btn-indir-baski-stl" class="dugme dugme-ana indir-baglanti" download>⬇ Baskıya Hazır STL</a>
+            <a id="btn-indir-baski-step" class="dugme indir-baglanti" download>⬇ Baskıya Hazır STEP</a>
+          </div>
+          <div id="disa-deneme-indir-satiri" class="indir-izgara" hidden>
+            <a id="btn-indir-deneme-stl" class="dugme dugme-secili indir-baglanti" download>✂ Deneme Parçası STL</a>
+            <a id="btn-indir-deneme-step" class="dugme indir-baglanti" download>✂ Deneme STEP</a>
+          </div>
+          <div class="indir-izgara uclu">
+            <a id="btn-indir-ham-stl" class="dugme dugme-kucuk indir-baglanti" download title="Toleranssız tam kumpas ölçüsü">Tam Ölçü STL</a>
+            <a id="btn-indir-python" class="dugme dugme-kucuk indir-baglanti" download title="Katmanlı build123d kodu">Python (.py)</a>
+            <a id="btn-indir-zip" class="dugme dugme-kucuk indir-baglanti" download title="Tüm proje arşivi">Proje ZIP</a>
+          </div>
+        </section>
+
+        <!-- 2. Qidi Q2 / ASA Tolerans ve Çekme Payı -->
+        <section class="panel-kart">
+          <div class="kart-baslik">
+            <h2>Yazıcı ve Malzeme Toleransı</h2>
+          </div>
+          <div class="alan-grubu">
+            <label for="secim-tolerans-profil">Hazır malzeme profili</label>
+            <select id="secim-tolerans-profil" class="metin-girdi"></select>
+          </div>
+          <div class="alan-grubu">
+            <label for="girdi-tolerans-malzeme">Yazıcı / Filament etiketi</label>
+            <input id="girdi-tolerans-malzeme" type="text" class="metin-girdi" maxlength="80" />
+          </div>
+          <div class="tolerans-iki-sutun">
+            <div class="alan-grubu">
+              <label for="girdi-cekme-xy">XY Çekme Telafisi</label>
+              <div class="girdi-satiri">
+                <input id="girdi-cekme-xy" type="number" step="0.05" min="-5" max="10" value="0.50" />
+                <span class="birim-eki">%</span>
+              </div>
+            </div>
+            <div class="alan-grubu">
+              <label for="girdi-cekme-z">Z Çekme Telafisi</label>
+              <div class="girdi-satiri">
+                <input id="girdi-cekme-z" type="number" step="0.05" min="-5" max="10" value="0.20" />
+                <span class="birim-eki">%</span>
+              </div>
+            </div>
+            <div class="alan-grubu">
+              <label for="girdi-delik-payi">İç Delik / Yuva Payı</label>
+              <div class="girdi-satiri">
+                <input id="girdi-delik-payi" type="number" step="0.05" min="-2" max="5" value="0.20" />
+                <span class="birim-eki">mm</span>
+              </div>
+            </div>
+            <div class="alan-grubu">
+              <label for="girdi-pim-payi">Dış Pim / Geçme Payı</label>
+              <div class="girdi-satiri">
+                <input id="girdi-pim-payi" type="number" step="0.05" min="-5" max="2" value="-0.10" />
+                <span class="birim-eki">mm</span>
+              </div>
+            </div>
+          </div>
+          <button id="btn-tolerans-uygula" type="button" class="dugme dugme-ana dugme-kucuk">
+            Toleransı Uygula ve Baskı Modelini Güncelle
+          </button>
+          <ul id="tolerans-fark-listesi" class="belirsizlik-listesi"></ul>
+        </section>
+
+        <!-- 3. Seçili Bölge Deneme Parçası -->
+        <section class="panel-kart">
+          <div class="kart-baslik">
+            <h2>Seçili Bölge Deneme Parçası</h2>
+            <span class="rozet rozet-vurgu">Hızlı Test</span>
+          </div>
+          <p class="yardimci-yazi">
+            Tüm parçayı basmadan önce sadece tek bir rulman yuvasını veya klips bölgesini kesip birkaç dakikada test edin.
+          </p>
+          <div class="kesim-hizli-satir">
+            <button type="button" class="dugme dugme-kucuk" data-kesim-bolge="sol">Sol Bölge</button>
+            <button type="button" class="dugme dugme-kucuk" data-kesim-bolge="orta">Orta Bölge</button>
+            <button type="button" class="dugme dugme-kucuk" data-kesim-bolge="sag">Sağ Bölge</button>
+            <button type="button" class="dugme dugme-kucuk" data-kesim-bolge="tam">Tamamı</button>
+          </div>
+          <div class="tolerans-iki-sutun">
+            <div class="alan-grubu">
+              <label for="kesim-min-x">X Başlangıç (mm)</label>
+              <input id="kesim-min-x" type="number" step="0.5" class="metin-girdi" />
+            </div>
+            <div class="alan-grubu">
+              <label for="kesim-max-x">X Bitiş (mm)</label>
+              <input id="kesim-max-x" type="number" step="0.5" class="metin-girdi" />
+            </div>
+            <div class="alan-grubu">
+              <label for="kesim-min-y">Y Başlangıç (mm)</label>
+              <input id="kesim-min-y" type="number" step="0.5" class="metin-girdi" />
+            </div>
+            <div class="alan-grubu">
+              <label for="kesim-max-y">Y Bitiş (mm)</label>
+              <input id="kesim-max-y" type="number" step="0.5" class="metin-girdi" />
+            </div>
+            <div class="alan-grubu">
+              <label for="kesim-min-z">Z Alt (mm)</label>
+              <input id="kesim-min-z" type="number" step="0.5" class="metin-girdi" />
+            </div>
+            <div class="alan-grubu">
+              <label for="kesim-max-z">Z Üst (mm)</label>
+              <input id="kesim-max-z" type="number" step="0.5" class="metin-girdi" />
+            </div>
+          </div>
+          <div class="nokta-secim-satiri iki-sutun">
+            <button id="btn-deneme-kes" type="button" class="dugme dugme-ana dugme-kucuk">
+              ✂ Seçili Bölgeyi Kes
+            </button>
+            <button id="btn-tam-parcaya-don" type="button" class="dugme dugme-kucuk" hidden>
+              Tam Parçaya Dön
+            </button>
+          </div>
+        </section>
+
+        <!-- 4. Baskı Günlüğü -->
+        <section class="panel-kart">
+          <div class="kart-baslik">
+            <h2>Baskı Günlüğü</h2>
+          </div>
+          <p class="yardimci-yazi">
+            Deneme baskılarının nasıl oturduğunu kaydedin. AI sonraki revizyonlarda bu günlük notlarını da okur.
+          </p>
+          <form id="form-baski-gunlugu" class="alan-grubu" style="gap:8px">
+            <input id="gunluk-malzeme" type="text" class="metin-girdi" placeholder="Yazıcı / Filament (örn: Qidi Q2 — ASA)" />
+            <select id="gunluk-sonuc" class="metin-girdi">
+              <option value="tam_oturdu">Tam oturdu</option>
+              <option value="siki">Sıkı geldi (delik dar / pim kalın)</option>
+              <option value="gevsek">Gevşek kaldı (delik geniş / pim ince)</option>
+              <option value="olmadi">Uymadı / yeniden ölçülecek</option>
+            </select>
+            <input id="gunluk-ayarlar" type="text" class="metin-girdi" placeholder="İsteğe bağlı dilimleyici ayarı (örn: 0.2mm katman, 4 duvar, 260°C)" />
+            <textarea id="gunluk-notlar" rows="2" class="metin-girdi" placeholder="Örn: Orta 608 rulman tatlı-sıkı geçti, dış boy tam 72.0 mm çıktı"></textarea>
+            <div class="alan-grubu">
+              <label for="gunluk-foto">Baskı fotoğrafı <span class="etiket-opsiyonel">(isteğe bağlı)</span></label>
+              <input id="gunluk-foto" type="file" accept="image/*,.heic,.heif" class="metin-girdi" style="font-size:12px" />
+            </div>
+            <button type="submit" class="dugme dugme-kucuk dugme-ana">Günlüğe Kaydet</button>
+          </form>
+          <ul id="baski-gunluk-listesi" class="belirsizlik-listesi"></ul>
+        </section>
+
+        <!-- 5. Sürüm Geçmişi -->
+        <details class="panel-kart" open>
+          <summary class="kod-ozet-baslik">Sürüm Geçmişi (Kaydet &amp; Geri Yükle)</summary>
+          <div class="alan-grubu" style="margin-top:8px">
+            <input id="girdi-surum-etiket" type="text" class="metin-girdi" maxlength="80" placeholder="Örn: v1 — İlk kumpas ölçüleri" />
+            <input id="girdi-surum-not" type="text" class="metin-girdi" maxlength="200" placeholder="İsteğe bağlı sürüm notu" />
+            <button id="btn-surum-kaydet" type="button" class="dugme dugme-kucuk">Mevcut Durumu Sürüm Olarak Kaydet</button>
+          </div>
+          <ul id="surum-gecmisi-listesi" class="belirsizlik-listesi" style="margin-top:8px"></ul>
         </details>
       </aside>
     </section>

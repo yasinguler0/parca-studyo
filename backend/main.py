@@ -21,8 +21,8 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -37,6 +37,14 @@ from backend.cad_motor import (
     cad_tarama_farki_hesapla,
     katmanlari_birlestir_kod,
     katmanli_cad_uret,
+)
+from backend.disa_aktar import (
+    TOLERANS_PROFILLERI,
+    baski_modeli_uret,
+    dosya_adi_temizle,
+    proje_zip_olustur,
+    tolerans_kaydet,
+    tolerans_oku,
 )
 from backend.geometri import (
     kaynak_obj_bul,
@@ -894,3 +902,426 @@ def cad_dosyasi_sun(pid: str, ad: str) -> FileResponse:
     if hedef.suffix.lower() not in {".stl", ".step", ".png", ".py"}:
         raise HTTPException(status_code=403, detail="Bu dosya türüne izin verilmiyor.")
     return FileResponse(hedef)
+
+
+# ---------------------------------------------------------------- Aşama 6: Baskıya Hazırlama, Tolerans, Deneme Parçası, Günlük, Sürümler ve Dışa Aktar
+BASKI_SONUC_ETIKETLERI = {
+    "tam_oturdu": "Tam oturdu",
+    "siki": "Sıkı geldi",
+    "gevsek": "Gevşek kaldı",
+    "olmadi": "Uymadı / yeniden ölçülecek",
+}
+
+
+class ToleransIstegi(BaseModel):
+    profil: str = Field(default="qidi_q2_asa", max_length=40)
+    yazici_malzeme: str = Field(default="Qidi Q2 — ASA", max_length=80)
+    cekme_xy_yuzde: float = Field(default=0.50, ge=-5.0, le=10.0)
+    cekme_z_yuzde: float = Field(default=0.20, ge=-5.0, le=10.0)
+    delik_payi_mm: float = Field(default=0.20, ge=-2.0, le=5.0)
+    pim_payi_mm: float = Field(default=-0.10, ge=-5.0, le=2.0)
+
+
+class DenemeKesimIstegi(BaseModel):
+    min_x: float
+    max_x: float
+    min_y: float
+    max_y: float
+    min_z: float
+    max_z: float
+
+
+class SurumKaydetIstegi(BaseModel):
+    etiket: str = Field(..., min_length=1, max_length=80)
+    notlar: str = Field(default="", max_length=300)
+
+
+def _surumleri_oku(p: Path) -> list[dict]:
+    veri = json_oku(p / "cad" / "surumler.json", [])
+    return veri if isinstance(veri, list) else []
+
+
+def _baski_gunlugu_oku(pid: str, p: Path) -> list[dict]:
+    ham = json_oku(p / "baski_gunlugu.json", [])
+    if not isinstance(ham, list):
+        return []
+    sonuc = []
+    for k in reversed(ham):
+        kopya = dict(k)
+        foto_ad = kopya.get("foto_adi")
+        if foto_ad and (p / "baski_fotolar" / foto_ad).is_file():
+            kopya["foto_url"] = f"/api/projeler/{pid}/baski-foto/{quote(foto_ad)}"
+        else:
+            kopya["foto_url"] = None
+        sonuc.append(kopya)
+    return sonuc
+
+
+def _disa_aktar_durumu(pid: str) -> dict:
+    p = proje_yolu(pid)
+    cad_dir = p / "cad"
+    taslak = json_oku(cad_dir / "taslak.json", None)
+    tolerans = tolerans_oku(p)
+    gunluk = _baski_gunlugu_oku(pid, p)
+    surumler_ham = _surumleri_oku(p)
+    surumler_ozet = [
+        {
+            "id": s["id"],
+            "etiket": s["etiket"],
+            "notlar": s.get("notlar", ""),
+            "tarih": s["tarih"],
+            "katman_sayisi": len((s.get("taslak") or {}).get("katmanlar") or []),
+            "olculen_sayisi": sum(
+                1 for prm in ((s.get("taslak") or {}).get("parametreler") or []) if prm.get("durum") == "olculdu"
+            ),
+            "toplam_parametre": len((s.get("taslak") or {}).get("parametreler") or []),
+        }
+        for s in reversed(surumler_ham)
+    ]
+
+    if not taslak:
+        return {
+            "hazir": False,
+            "proje": ozet(pid),
+            "profiller": TOLERANS_PROFILLERI,
+            "tolerans": tolerans,
+            "baski_sonuc": None,
+            "deneme_sonuc": None,
+            "nominal_sonuc": None,
+            "olcu_ozeti": None,
+            "surumler": surumler_ozet,
+            "baski_gunlugu": gunluk,
+        }
+
+    taslak = taslak_katmanlara_gecir(dict(taslak))
+    baski_meta_yolu = cad_dir / "baski_meta.json"
+    baski_meta = json_oku(baski_meta_yolu, None)
+
+    # Taslak veya tolerans değişmişse baskı modelini güncel tut
+    imza = f"{taslak.get('tarih', '')}|{tolerans.get('guncelleme', '')}"
+    if (
+        not baski_meta
+        or baski_meta.get("kaynak_imza") != imza
+        or not (cad_dir / "baski_hazir.stl").is_file()
+    ):
+        baski_meta = baski_modeli_uret(
+            taslak["katmanlar"],
+            taslak.get("parametreler", []),
+            tolerans,
+            cad_dir,
+            kesim=None,
+        )
+        baski_meta["kaynak_imza"] = imza
+        json_yaz(baski_meta_yolu, baski_meta)
+
+    cad_taban = f"/api/projeler/{pid}/cad-dosya/"
+    b_ek = quote(baski_meta.get("tarih", ""))
+    baski_yanit = {
+        **baski_meta,
+        "stl_url": f"{cad_taban}{baski_meta['stl_dosyasi']}?t={b_ek}",
+        "step_url": f"{cad_taban}{baski_meta['step_dosyasi']}?t={b_ek}" if baski_meta.get("step_dosyasi") else None,
+    }
+
+    deneme_meta = json_oku(cad_dir / "deneme_meta.json", None)
+    deneme_yanit = None
+    if deneme_meta and (cad_dir / "deneme_parcasi.stl").is_file():
+        d_ek = quote(deneme_meta.get("tarih", ""))
+        deneme_yanit = {
+            **deneme_meta,
+            "stl_url": f"{cad_taban}deneme_parcasi.stl?t={d_ek}",
+            "step_url": f"{cad_taban}deneme_parcasi.step?t={d_ek}" if (cad_dir / "deneme_parcasi.step").is_file() else None,
+        }
+
+    nom = taslak.get("cad_sonuc") or {}
+    n_ek = quote(taslak.get("tarih", ""))
+    nominal_yanit = {
+        **nom,
+        "stl_url": f"{cad_taban}{nom['stl_dosyasi']}?t={n_ek}" if nom.get("stl_dosyasi") else None,
+        "step_url": f"{cad_taban}{nom['step_dosyasi']}?t={n_ek}" if nom.get("step_dosyasi") else None,
+    }
+
+    paramlar = taslak.get("parametreler") or []
+    olcu_ozeti = {
+        "toplam": len(paramlar),
+        "olculdu": sum(1 for x in paramlar if x.get("durum") == "olculdu"),
+        "deneme": sum(1 for x in paramlar if x.get("durum") == "deneme"),
+        "tahmin": sum(1 for x in paramlar if x.get("durum") not in ("olculdu", "deneme")),
+    }
+
+    return {
+        "hazir": True,
+        "proje": ozet(pid),
+        "profiller": TOLERANS_PROFILLERI,
+        "tolerans": tolerans,
+        "baski_sonuc": baski_yanit,
+        "deneme_sonuc": deneme_yanit,
+        "nominal_sonuc": nominal_yanit,
+        "olcu_ozeti": olcu_ozeti,
+        "surumler": surumler_ozet,
+        "baski_gunlugu": gunluk,
+    }
+
+
+@app.get("/api/projeler/{pid}/disa-aktar")
+def disa_aktar_getir(pid: str) -> dict:
+    try:
+        return _disa_aktar_durumu(pid)
+    except RuntimeError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@app.post("/api/projeler/{pid}/disa-aktar/tolerans")
+def disa_aktar_tolerans_uygula(pid: str, istek: ToleransIstegi) -> dict:
+    p = proje_yolu(pid)
+    cad_dir = p / "cad"
+    taslak = json_oku(cad_dir / "taslak.json", None)
+    if not taslak:
+        raise HTTPException(status_code=404, detail="Önce 4. Ölçüm adımında CAD taslağı oluşturun.")
+    taslak = taslak_katmanlara_gecir(dict(taslak))
+    tolerans = tolerans_kaydet(p, istek.model_dump())
+    try:
+        baski_meta = baski_modeli_uret(
+            taslak["katmanlar"],
+            taslak.get("parametreler", []),
+            tolerans,
+            cad_dir,
+            kesim=None,
+        )
+    except RuntimeError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+    baski_meta["kaynak_imza"] = f"{taslak.get('tarih', '')}|{tolerans.get('guncelleme', '')}"
+    json_yaz(cad_dir / "baski_meta.json", baski_meta)
+
+    # Aktif bir deneme parçası kesimi varsa aynı kutuyla onu da yeni toleransla güncelle
+    eski_deneme = json_oku(cad_dir / "deneme_meta.json", None)
+    if eski_deneme and eski_deneme.get("kesim"):
+        try:
+            yeni_deneme = baski_modeli_uret(
+                taslak["katmanlar"],
+                taslak.get("parametreler", []),
+                tolerans,
+                cad_dir,
+                kesim=eski_deneme["kesim"],
+            )
+            yeni_deneme["kesim"] = eski_deneme["kesim"]
+            json_yaz(cad_dir / "deneme_meta.json", yeni_deneme)
+        except RuntimeError:
+            (cad_dir / "deneme_meta.json").unlink(missing_ok=True)
+            (cad_dir / "deneme_parcasi.stl").unlink(missing_ok=True)
+            (cad_dir / "deneme_parcasi.step").unlink(missing_ok=True)
+
+    depo.dokun(pid)
+    return _disa_aktar_durumu(pid)
+
+
+@app.post("/api/projeler/{pid}/disa-aktar/deneme-kes")
+def disa_aktar_deneme_parcasi_kes(pid: str, istek: DenemeKesimIstegi) -> dict:
+    p = proje_yolu(pid)
+    cad_dir = p / "cad"
+    taslak = json_oku(cad_dir / "taslak.json", None)
+    if not taslak:
+        raise HTTPException(status_code=404, detail="Önce 4. Ölçüm adımında CAD taslağı oluşturun.")
+    nokta_dogrula(istek.min_x, istek.max_x, istek.min_y, istek.max_y, istek.min_z, istek.max_z)
+    taslak = taslak_katmanlara_gecir(dict(taslak))
+    tolerans = tolerans_oku(p)
+    kesim = istek.model_dump()
+    try:
+        deneme_meta = baski_modeli_uret(
+            taslak["katmanlar"],
+            taslak.get("parametreler", []),
+            tolerans,
+            cad_dir,
+            kesim=kesim,
+        )
+    except RuntimeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    deneme_meta["kesim"] = kesim
+    json_yaz(cad_dir / "deneme_meta.json", deneme_meta)
+    depo.dokun(pid)
+    return _disa_aktar_durumu(pid)
+
+
+@app.delete("/api/projeler/{pid}/disa-aktar/deneme-kes")
+def disa_aktar_deneme_parcasi_temizle(pid: str) -> dict:
+    p = proje_yolu(pid)
+    cad_dir = p / "cad"
+    for ad in ("deneme_meta.json", "deneme_parcasi.stl", "deneme_parcasi.step"):
+        (cad_dir / ad).unlink(missing_ok=True)
+    depo.dokun(pid)
+    return _disa_aktar_durumu(pid)
+
+
+@app.post("/api/projeler/{pid}/surumler")
+def surum_kaydet(pid: str, istek: SurumKaydetIstegi) -> dict:
+    p = proje_yolu(pid)
+    taslak = json_oku(p / "cad" / "taslak.json", None)
+    if not taslak:
+        raise HTTPException(status_code=404, detail="Kaydedilecek CAD taslağı yok.")
+    surumler = _surumleri_oku(p)
+    surumler.append(
+        {
+            "id": f"s-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(2)}",
+            "etiket": istek.etiket.strip()[:80],
+            "notlar": istek.notlar.strip()[:300],
+            "tarih": simdi_iso(),
+            "taslak": taslak,
+            "tolerans": tolerans_oku(p),
+        }
+    )
+    json_yaz(p / "cad" / "surumler.json", surumler[-30:])
+    depo.dokun(pid)
+    return _disa_aktar_durumu(pid)
+
+
+@app.post("/api/projeler/{pid}/surumler/{sid}/yukle")
+def surum_geri_yukle(pid: str, sid: str) -> dict:
+    p = proje_yolu(pid)
+    surumler = _surumleri_oku(p)
+    hedef = next((s for s in surumler if s.get("id") == sid), None)
+    if not hedef or not hedef.get("taslak"):
+        raise HTTPException(status_code=404, detail="Sürüm bulunamadı.")
+    if hedef.get("tolerans"):
+        tolerans_kaydet(p, hedef["tolerans"])
+    _katmanlarla_yeniden_uret(pid, p, dict(hedef["taslak"]), yedekle=True)
+    return _disa_aktar_durumu(pid)
+
+
+@app.delete("/api/projeler/{pid}/surumler/{sid}")
+def surum_sil(pid: str, sid: str) -> dict:
+    p = proje_yolu(pid)
+    surumler = [s for s in _surumleri_oku(p) if s.get("id") != sid]
+    json_yaz(p / "cad" / "surumler.json", surumler)
+    depo.dokun(pid)
+    return _disa_aktar_durumu(pid)
+
+
+@app.post("/api/projeler/{pid}/baski-gunlugu")
+def baski_gunlugu_ekle(
+    pid: str,
+    malzeme: str = Form(default="Qidi Q2 — ASA"),
+    sonuc: str = Form(default="tam_oturdu"),
+    ayarlar: str = Form(default=""),
+    notlar: str = Form(default=""),
+    foto: Optional[UploadFile] = File(default=None),
+) -> dict:
+    p = proje_yolu(pid)
+    if sonuc not in BASKI_SONUC_ETIKETLERI:
+        raise HTTPException(status_code=400, detail="Geçersiz baskı sonucu durumu.")
+    tolerans = tolerans_oku(p)
+    foto_adi: Optional[str] = None
+    if foto and foto.filename:
+        uzanti = Path(foto.filename).suffix.lower()
+        if uzanti not in {".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp"}:
+            raise HTTPException(status_code=400, detail="Desteklenmeyen fotoğraf türü.")
+        bf_dir = p / "baski_fotolar"
+        bf_dir.mkdir(parents=True, exist_ok=True)
+        kayit_id = secrets.token_hex(4)
+        ham_yol = bf_dir / f"ham_{kayit_id}{uzanti}"
+        with ham_yol.open("wb") as f:
+            shutil.copyfileobj(foto.file, f, length=1024 * 1024)
+        if uzanti in {".heic", ".heif"}:
+            jpg_yol = bf_dir / f"baski_{kayit_id}.jpg"
+            if kucuk_resim_uret(ham_yol, jpg_yol, boyut=1200):
+                ham_yol.unlink(missing_ok=True)
+                foto_adi = jpg_yol.name
+            else:
+                foto_adi = ham_yol.name
+        else:
+            hedef_yol = bf_dir / f"baski_{kayit_id}{uzanti}"
+            ham_yol.replace(hedef_yol)
+            foto_adi = hedef_yol.name
+
+    liste = json_oku(p / "baski_gunlugu.json", [])
+    if not isinstance(liste, list):
+        liste = []
+    liste.append(
+        {
+            "id": f"bg-{secrets.token_hex(4)}",
+            "tarih": simdi_iso(),
+            "malzeme": (malzeme or "Qidi Q2 — ASA").strip()[:80],
+            "ayarlar": (ayarlar or "").strip()[:160],
+            "tolerans_ozeti": (
+                f"XY %{tolerans['cekme_xy_yuzde']:+.2f}, Z %{tolerans['cekme_z_yuzde']:+.2f}, "
+                f"Delik {tolerans['delik_payi_mm']:+.2f} mm, Pim {tolerans['pim_payi_mm']:+.2f} mm"
+            ),
+            "sonuc": sonuc,
+            "sonuc_metni": BASKI_SONUC_ETIKETLERI[sonuc],
+            "notlar": (notlar or "").strip()[:500],
+            "foto_adi": foto_adi,
+        }
+    )
+    json_yaz(p / "baski_gunlugu.json", liste)
+    depo.dokun(pid)
+    return _disa_aktar_durumu(pid)
+
+
+@app.delete("/api/projeler/{pid}/baski-gunlugu/{gid}")
+def baski_gunlugu_sil(pid: str, gid: str) -> dict:
+    p = proje_yolu(pid)
+    liste = json_oku(p / "baski_gunlugu.json", [])
+    if isinstance(liste, list):
+        kalan = []
+        for k in liste:
+            if k.get("id") == gid:
+                if k.get("foto_adi"):
+                    (p / "baski_fotolar" / k["foto_adi"]).unlink(missing_ok=True)
+            else:
+                kalan.append(k)
+        json_yaz(p / "baski_gunlugu.json", kalan)
+    depo.dokun(pid)
+    return _disa_aktar_durumu(pid)
+
+
+@app.get("/api/projeler/{pid}/baski-foto/{ad}")
+def baski_fotosu_sun(pid: str, ad: str) -> FileResponse:
+    p = proje_yolu(pid)
+    try:
+        ad = guvenli_dosya_adi(ad)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Geçersiz dosya adı.")
+    hedef = (p / "baski_fotolar" / ad).resolve()
+    if hedef.parent != (p / "baski_fotolar").resolve() or not hedef.is_file():
+        raise HTTPException(status_code=404, detail="Baskı fotoğrafı bulunamadı.")
+    return FileResponse(hedef)
+
+
+@app.get("/api/projeler/{pid}/disa-aktar/indir/{tur}")
+def disa_aktar_dosya_indir(pid: str, tur: str) -> FileResponse:
+    p = proje_yolu(pid)
+    cad_dir = p / "cad"
+    kok_ad = dosya_adi_temizle(depo.meta(pid).get("ad") or pid)
+    harita = {
+        "baski-stl": ("baski_hazir.stl", f"{kok_ad}_baski_hazir.stl"),
+        "baski-step": ("baski_hazir.step", f"{kok_ad}_baski_hazir.step"),
+        "deneme-stl": ("deneme_parcasi.stl", f"{kok_ad}_deneme_parcasi.stl"),
+        "deneme-step": ("deneme_parcasi.step", f"{kok_ad}_deneme_parcasi.step"),
+        "ham-stl": ("taslak.stl", f"{kok_ad}_tam_olcu_ham.stl"),
+        "ham-step": ("taslak.step", f"{kok_ad}_tam_olcu_ham.step"),
+        "python": ("model_kodu.py", f"{kok_ad}_build123d.py"),
+    }
+    if tur not in harita:
+        raise HTTPException(status_code=400, detail="Bilinmeyen dışa aktarma türü.")
+    kaynak_ad, indirme_adi = harita[tur]
+    if tur in ("baski-stl", "baski-step") and not (cad_dir / kaynak_ad).is_file():
+        _disa_aktar_durumu(pid)
+    hedef = cad_dir / kaynak_ad
+    if not hedef.is_file():
+        raise HTTPException(status_code=404, detail=f"İstenen dosya henüz üretilmemiş: {kaynak_ad}")
+    return FileResponse(hedef, filename=indirme_adi, media_type="application/octet-stream")
+
+
+@app.get("/api/projeler/{pid}/disa-aktar/zip")
+def disa_aktar_proje_zip(pid: str) -> Response:
+    p = proje_yolu(pid)
+    if (p / "cad" / "taslak.json").is_file() and not (p / "cad" / "baski_hazir.stl").is_file():
+        try:
+            _disa_aktar_durumu(pid)
+        except Exception:
+            pass
+    veri, zip_adi = proje_zip_olustur(p)
+    return Response(
+        content=veri,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{zip_adi}"'},
+    )

@@ -29,7 +29,7 @@ Düzeltme** → AI desteğiyle basılabilir deneme modeline dönüştürme.
 2. **Tamamlandı:** 3D görüntüleyici, otomatik zemin temizleme, otomatik A ↔ B, 5 mm kareli altlıktan ön ölçek.
 3. **Tamamlandı:** Proje klasörleri, ana ekran, fotoğraf yükleme, arayüzden tarama, 3D Cetvel.
 4. **Tamamlandı:** Gemini API + bağımsız parametreli `build123d` taslak üretimi ve yan yana 3D görünüm.
-5. **Aktif:** Katmanlı (bozmadan) AI CAD revizyonu, CAD–tarama fark kontrolü (`scipy` KD-Tree),
-   doğrudan CAD üzerinden adım adım ölçü sorma döngüsü ve "Ekipmanlarım" listesi.
-6. **Baskıya hazırlama ve dışa aktarma:** Q2/ASA tolerans payı, seçili bölge deneme parçası,
-   baskı günlüğü, sürüm geçmişi ve STL/STEP/ZIP dışa aktarma.
+5. **Tamamlandı:** Katmanlı (bozmadan) AI CAD revizyonu, CAD–tarama fark kontrolü (`scipy` KD-Tree),
+   doğrudan CAD üzerinden adım adım ölçü sorma döngüsü, parça açıklaması AI bağlamı ve "Ekipmanlarım" listesi.
+6. **Tamamlandı:** Baskıya hazırlama ve dışa aktarma — Qidi Q2/ASA tolerans ve çekme payı, 3D kesim kutulu
+   seçili bölge deneme parçası, fotoğraflı baskı günlüğü, sürüm geçmişi ve STL/STEP/ZIP dışa aktarma.

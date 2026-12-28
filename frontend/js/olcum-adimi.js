@@ -103,6 +103,7 @@ export class OlcumAdimi {
       bolum: $("adim-olcum"),
       bildirim: $("olcum-bildirim"),
       aiDurumRozet: $("ai-durum-rozet"),
+      btnDisaAktaraGec: $("btn-disa-aktara-gec"),
       aiAnahtarUyari: $("ai-anahtar-uyari"),
       girdiEkNot: $("girdi-ai-not"),
       btnAnaliz: $("btn-ai-analiz"),
@@ -392,6 +393,10 @@ export class OlcumAdimi {
     this.el.btnAnaliz.textContent = this.taslak
       ? "Sıfırdan Yeniden Analiz Et"
       : "AI ile Parçayı Analiz Et ve Taslak Üret";
+    if (this.el.btnDisaAktaraGec) {
+      this.el.btnDisaAktaraGec.hidden = !this.taslak;
+      this.el.btnDisaAktaraGec.href = `#/proje/${this.projeId}/disa-aktar`;
+    }
 
     if (!this.taslak) {
       await this._stlYukle(null);
@@ -547,7 +552,8 @@ export class OlcumAdimi {
       `${bg.gonderilen_gercek_foto_sayisi} gerçek fotoğraf, ` +
       `4 açılı tarama${bg.mevcut_cad_4aci_gorseli ? " + 4 açılı mevcut CAD" : ""}, ` +
       `${bg.tespit_edilen_ust_oyuk_sayisi} üst oyuk / ${bg.tespit_edilen_alt_delik_sayisi} alt delik sayısal tablosu` +
-      `${bg.cetvel_olcumleri?.length ? `, Cetvel (${kacis(bg.cetvel_olcumleri.join(", "))})` : ""}, ` +
+      `${bg.cetvel_olcumleri?.length ? `, Cetvel (${kacis(bg.cetvel_olcumleri.join(", "))})` : ""}` +
+      `${bg.baski_gunlugu_kayit_sayisi ? `, Baskı günlüğü (${bg.baski_gunlugu_kayit_sayisi} kayıt)` : ""}, ` +
       `Ekipmanlar (${kacis((bg.ekipmanlar || []).join(", "))}).</div>`;
   }
 

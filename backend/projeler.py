@@ -193,6 +193,7 @@ class ProjeDeposu:
         fotolar = self.fotograflar(pid)
         tarama_dir = p / "tarama"
         tarama_var = tarama_obj_var_mi(tarama_dir)
+        cad_var = (p / "cad" / "taslak.json").is_file()
         olcek = json_oku(tarama_dir / "olcek.json", None) if tarama_var else None
         son = m.get("son_tarama")
 
@@ -226,6 +227,7 @@ class ProjeDeposu:
             "foto_sayisi": len(fotolar),
             "kapak_url": kapak,
             "tarama_var": tarama_var,
+            "cad_var": cad_var,
             "olcek_durumu": olcek.get("durum") if olcek else None,
             "durum": durum,
             "durum_metni": metin,
