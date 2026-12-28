@@ -576,11 +576,30 @@ class VarsayimKararIstegi(BaseModel):
     karar: str = Field(..., pattern="^(evet|hayir|bekliyor)$")
 
 
+def _gecmis_oku(p: Path) -> list[dict]:
+    veri = json_oku(p / "cad" / "gecmis.json", [])
+    return veri if isinstance(veri, list) else []
+
+
+def _gecmise_yedekle(p: Path) -> None:
+    mevcut = json_oku(p / "cad" / "taslak.json", None)
+    if not mevcut:
+        return
+    gecmis = _gecmis_oku(p)
+    gecmis.append(mevcut)
+    if len(gecmis) > 15:
+        gecmis = gecmis[-15:]
+    (p / "cad").mkdir(parents=True, exist_ok=True)
+    json_yaz(p / "cad" / "gecmis.json", gecmis)
+
+
 def _cad_taslak_yaniti(pid: str, taslak: Optional[dict]) -> dict:
+    p = proje_yolu(pid)
     durum = ai_durum()
     ekipman = {"tum": TUM_EKIPMANLAR, "secili": ekipmanlari_oku()}
+    gecmis_sayisi = len(_gecmis_oku(p))
     if not taslak:
-        return {"ai": durum, "ekipmanlar": ekipman, "taslak": None}
+        return {"ai": durum, "ekipmanlar": ekipman, "gecmis_sayisi": gecmis_sayisi, "taslak": None}
     taslak = taslak_katmanlara_gecir(dict(taslak))
     cad_taban = f"/api/projeler/{pid}/cad-dosya/"
     stl_ad = (taslak.get("cad_sonuc") or {}).get("stl_dosyasi")
@@ -592,7 +611,7 @@ def _cad_taslak_yaniti(pid: str, taslak: Optional[dict]) -> dict:
         "step_url": f"{cad_taban}{step_ad}" if step_ad else None,
         "ozet_gorsel_url": f"{cad_taban}tarama_4aci.png?t={quote(taslak.get('tarih', ''))}",
     }
-    return {"ai": durum, "ekipmanlar": ekipman, "taslak": kopya}
+    return {"ai": durum, "ekipmanlar": ekipman, "gecmis_sayisi": gecmis_sayisi, "taslak": kopya}
 
 
 @app.get("/api/ai/durum")
@@ -664,6 +683,7 @@ def cad_ai_analiz_baslat(pid: str, istek: AiAnalizIstegi) -> dict:
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"AI analizi sırasında hata oluştu: {e}")
 
+    _gecmise_yedekle(p)
     json_yaz(p / "cad" / "taslak.json", taslak)
     depo.dokun(pid)
     return _cad_taslak_yaniti(pid, taslak)
@@ -694,12 +714,24 @@ def cad_katman_revize_et(pid: str, istek: KatmanRevizeIstegi) -> dict:
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Katman revizyonunda hata oluştu: {e}")
 
+    _gecmise_yedekle(p)
     json_yaz(taslak_yolu, yeni_taslak)
     depo.dokun(pid)
     return _cad_taslak_yaniti(pid, yeni_taslak)
 
 
-def _katmanlarla_yeniden_uret(pid: str, p: Path, taslak: dict) -> dict:
+@app.post("/api/projeler/{pid}/cad/geri-al")
+def cad_geri_al(pid: str) -> dict:
+    p = proje_yolu(pid)
+    gecmis = _gecmis_oku(p)
+    if not gecmis:
+        raise HTTPException(status_code=400, detail="Geri alınacak önceki sürüm yok.")
+    onceki = gecmis.pop()
+    json_yaz(p / "cad" / "gecmis.json", gecmis)
+    return _katmanlarla_yeniden_uret(pid, p, onceki, yedekle=False)
+
+
+def _katmanlarla_yeniden_uret(pid: str, p: Path, taslak: dict, yedekle: bool = True) -> dict:
     tarama_dir = tarama_klasoru_gerekli(pid)
     taslak = taslak_katmanlara_gecir(taslak)
     param_sozluk = {o["id"]: float(o["deger_mm"]) for o in taslak.get("parametreler", [])}
@@ -710,6 +742,8 @@ def _katmanlarla_yeniden_uret(pid: str, p: Path, taslak: dict) -> dict:
             status_code=422,
             detail=f"3D CAD modeli yeniden üretilemedi: {e}",
         )
+    if yedekle:
+        _gecmise_yedekle(p)
     olcek = json_oku(tarama_dir / "olcek.json", None)
     katsayi = olcek.get("olcek_katsayisi") if olcek else None
     taslak["cad_sonuc"] = cad_sonuc

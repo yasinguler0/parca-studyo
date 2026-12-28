@@ -117,6 +117,7 @@ export class OlcumAdimi {
       hedefKatmanNotu: $("hedef-katman-notu"),
       girdiRevize: $("girdi-revize"),
       btnRevize: $("btn-revize-uygula"),
+      btnGeriAl: $("btn-cad-geri-al"),
       btnRevizeIptal: $("btn-revize-iptal"),
       katmanListesi: $("katman-listesi"),
       sapmaKarti: $("sapma-karti"),
@@ -146,6 +147,7 @@ export class OlcumAdimi {
 
     this.el.btnAnaliz.addEventListener("click", () => this.analizBaslat());
     this.el.btnRevize.addEventListener("click", () => this.revizeBaslat());
+    this.el.btnGeriAl.addEventListener("click", () => this.geriAl());
     this.el.btnRevizeIptal.addEventListener("click", () => this._hedefKatmanSec(null));
 
     this.el.btnCadTel.addEventListener("click", () => {
@@ -164,6 +166,8 @@ export class OlcumAdimi {
     this.el.katmanListesi.addEventListener("click", (e) => {
       const duzelt = e.target.closest("[data-katman-duzelt]");
       if (duzelt) this._hedefKatmanSec(duzelt.dataset.katmanDuzelt);
+      const kilit = e.target.closest("[data-katman-kilit]");
+      if (kilit) this.katmanKilitDegistir(kilit.dataset.katmanKilit, kilit.dataset.yeniKilit === "1");
       const sil = e.target.closest("[data-katman-sil]");
       if (sil) this.katmanSil(sil.dataset.katmanSil);
     });
@@ -380,6 +384,9 @@ export class OlcumAdimi {
     }
     this.el.btnAnaliz.disabled = !ai.hazir;
     this.el.btnRevize.disabled = !ai.hazir;
+    const gecmisSayisi = veri.gecmis_sayisi || 0;
+    this.el.btnGeriAl.disabled = gecmisSayisi === 0;
+    this.el.btnGeriAl.textContent = gecmisSayisi > 0 ? `↩ Geri Al (${gecmisSayisi})` : "↩ Geri Al";
     this.el.btnAnaliz.textContent = this.taslak
       ? "Sıfırdan Yeniden Analiz Et"
       : "AI ile Parçayı Analiz Et ve Taslak Üret";
@@ -415,7 +422,10 @@ export class OlcumAdimi {
             <input type="checkbox" data-katman-aktif="${kacis(k.id)}" ${k.aktif !== false ? "checked" : ""} />
             <span><strong>${idx + 1}. ${kacis(k.ad)}</strong></span>
           </label>
-          <span class="rozet rozet-notr">${k.kilitli ? "Kilitli" : "Açık"}</span>
+          <button type="button" class="metin-dugme" data-katman-kilit="${kacis(k.id)}" data-yeni-kilit="${k.kilitli ? "0" : "1"}"
+            title="Kilitli katmanın kodu revizyonda değiştirilemez">
+            ${k.kilitli ? "🔒 Kilitli" : "🔓 Açık"}
+          </button>
         </div>
         <div class="yardimci-yazi">${kacis(k.aciklama)}</div>
         <div class="varsayim-dugmeler">
@@ -554,6 +564,28 @@ export class OlcumAdimi {
     } finally {
       this.el.btnRevize.disabled = false;
       this._hedefKatmanSec(this.hedefKatmanId);
+    }
+  }
+
+  async katmanKilitDegistir(id, kilitli) {
+    try {
+      const veri = await istek(`/api/projeler/${this.projeId}/cad/katman/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        json: { kilitli },
+      });
+      await this._cadVerisiniCiz(veri);
+    } catch (err) {
+      bildirimYaz(this.el.bildirim, err.message, "hata");
+    }
+  }
+
+  async geriAl() {
+    try {
+      const veri = await istek(`/api/projeler/${this.projeId}/cad/geri-al`, { method: "POST" });
+      await this._cadVerisiniCiz(veri);
+      bildirimYaz(this.el.bildirim, "Son değişiklik geri alındı.", "basari");
+    } catch (err) {
+      bildirimYaz(this.el.bildirim, err.message, "hata");
     }
   }
 
