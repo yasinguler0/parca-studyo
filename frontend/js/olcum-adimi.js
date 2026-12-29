@@ -190,6 +190,19 @@ export class OlcumAdimi {
       if (btn) this.varsayimKarar(btn.dataset.varsayimId, btn.dataset.karar);
     });
     this.el.ekipmanListesi.addEventListener("change", () => this.ekipmanlariKaydet());
+    this.el.aiAnahtarUyari.addEventListener("click", (e) => {
+      if (e.target.closest("[data-ayarlar-ac]")) this.uyg.ayarlarModalAc?.();
+    });
+  }
+
+  async ayarlarGuncellendi() {
+    if (!this.acik || !this.projeId) return;
+    try {
+      const cadBilgi = await istek(`/api/projeler/${this.projeId}/cad`);
+      await this._cadVerisiniCiz(cadBilgi);
+    } catch {
+      /* sessiz */
+    }
   }
 
   _sahneleriKur() {
@@ -383,7 +396,7 @@ export class OlcumAdimi {
     this.el.aiAnahtarUyari.hidden = ai.hazir;
     if (!ai.hazir) {
       this.el.aiAnahtarUyari.innerHTML =
-        `Gemini API anahtarı tanımlı değil: <code>${kacis(ai.env_yolu)}</code>`;
+        `Gemini API anahtarı tanımlı değil. Sağ üstteki <button type="button" class="baglanti-dugme" data-ayarlar-ac>⚙ AI Ayarları</button> penceresinden anahtarınızı kaydedin.`;
     }
     this.el.btnAnaliz.disabled = !ai.hazir;
     this.el.btnRevize.disabled = !ai.hazir;

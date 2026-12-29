@@ -267,7 +267,7 @@ class TaramaYoneticisi:
             raise ValueError("Geçersiz detay seviyesi.")
         if not self.tarayici.is_file():
             raise RuntimeError(
-                "Tarama programı derlenmemiş. Sunucuyu ./baslat.sh ile başlatın; program otomatik derlenir."
+                f"Tarama programı bulunamadı ({self.tarayici}). Uygulama paketini kontrol edin veya ./baslat.sh ile derleyin."
             )
         fotolar = self.depo.fotograflar(pid)
         if not fotolar:

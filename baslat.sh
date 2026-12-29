@@ -27,4 +27,4 @@ if [ ! -x "scanner/.build/release/parca-tarama" ]; then
 fi
 
 echo "Parça Stüdyosu başlatılıyor: http://127.0.0.1:8000"
-exec .venv/bin/uvicorn backend.main:app --host 127.0.0.1 --port 8000
+exec .venv/bin/python sunucu_baslat.py --host 127.0.0.1 --port 8000

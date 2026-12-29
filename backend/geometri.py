@@ -396,42 +396,56 @@ def kareli_kagit_olcegi_bul(klasor: Path, kare_mm: float = 5.0) -> dict:
 
     tum_u = (V - merkez) @ e1
     tum_w = (V - merkez) @ e2
+    u_tri = tum_u[PFV]
+    w_tri = tum_w[PFV]
 
-    # Her kâğıt üçgeni içinde yoğun barycentric örnekleme
-    bary = np.array(
-        [[a / 12.0, b / 12.0, 1.0 - (a + b) / 12.0] for a in range(13) for b in range(13 - a)],
-        dtype=np.float64,
-    )
-    u_ornekle = tum_u[PFV] @ bary.T
-    w_ornekle = tum_w[PFV] @ bary.T
+    u0, u1 = float(u_tri.min()), float(u_tri.max())
+    w0, w1 = float(w_tri.min()), float(w_tri.max())
+    yayilim = max(u1 - u0, w1 - w0)
+    adim = max(yayilim / 950.0, 0.00025)
+    gw = int((u1 - u0) / adim) + 2
+    gh = int((w1 - w0) / adim) + 2
 
-    vt0, vt1, vt2 = VT[PFVT[:, 0]], VT[PFVT[:, 1]], VT[PFVT[:, 2]]
-    tu = vt0[:, 0:1] * bary[:, 0] + vt1[:, 0:1] * bary[:, 1] + vt2[:, 0:1] * bary[:, 2]
-    tv = vt0[:, 1:2] * bary[:, 0] + vt1[:, 1:2] * bary[:, 1] + vt2[:, 1:2] * bary[:, 2]
-
-    px = np.clip((tu * (tw - 1)).astype(np.int32), 0, tw - 1)
-    py = np.clip(((1.0 - tv) * (th - 1)).astype(np.int32), 0, th - 1)
-    parlaklik = gri_goruntu[py, px]
-
-    yayilim = max(float(u_ornekle.max() - u_ornekle.min()), float(w_ornekle.max() - w_ornekle.min()))
-    adim = max(yayilim / 950.0, 0.0005)
-    u0, w0 = float(u_ornekle.min()), float(w_ornekle.min())
-    gx = ((u_ornekle - u0) / adim).astype(np.int32)
-    gy = ((w_ornekle - w0) / adim).astype(np.int32)
-    gw, gh = int(gx.max()) + 1, int(gy.max()) + 1
-
-    toplam = np.zeros((gh, gw), dtype=np.float64)
-    sayac = np.zeros((gh, gw), dtype=np.int32)
-    np.add.at(toplam, (gy.ravel(), gx.ravel()), parlaklik.ravel())
-    np.add.at(sayac, (gy.ravel(), gx.ravel()), 1)
-
-    gecerli = sayac > 0
+    # Ters-barycentric (piksel bazlı) kuşbakışı örnekleme: büyük kâğıt üçgenlerinde bile
+    # sıfır boşluk ve sıfır Nyquist örtüşme (aliasing) hatası sağlar.
     kusbakisi = np.zeros((gh, gw), dtype=np.float64)
-    kusbakisi[gecerli] = toplam[gecerli] / sayac[gecerli]
+    gecerli = np.zeros((gh, gw), dtype=bool)
+    for ti in range(len(PFV)):
+        ua, ub, uc = u_tri[ti]
+        wa, wb, wc = w_tri[ti]
+        det = (wb - wc) * (ua - uc) + (wc - wa) * (ub - uc)
+        if abs(det) < 1e-14:
+            continue
+        x_min = max(0, int(np.floor((min(ua, ub, uc) - u0) / adim)))
+        x_max = min(gw - 1, int(np.ceil((max(ua, ub, uc) - u0) / adim)))
+        y_min = max(0, int(np.floor((min(wa, wb, wc) - w0) / adim)))
+        y_max = min(gh - 1, int(np.ceil((max(wa, wb, wc) - w0) / adim)))
+        if x_max < x_min or y_max < y_min:
+            continue
+        xs = u0 + np.arange(x_min, x_max + 1) * adim
+        ys = w0 + np.arange(y_min, y_max + 1) * adim
+        UU, WW = np.meshgrid(xs, ys)
+        l1 = ((wb - wc) * (UU - uc) + (wc - wa) * (WW - wc)) / det
+        l2 = ((wc - wa) * (UU - uc) + (ua - uc) * (WW - wc)) / det
+        l3 = 1.0 - l1 - l2
+        ic = (l1 >= -1e-4) & (l2 >= -1e-4) & (l3 >= -1e-4)
+        if not np.any(ic):
+            continue
+        vt0, vt1, vt2 = VT[PFVT[ti, 0]], VT[PFVT[ti, 1]], VT[PFVT[ti, 2]]
+        tu = l1[ic] * vt0[0] + l2[ic] * vt1[0] + l3[ic] * vt2[0]
+        tv = l1[ic] * vt0[1] + l2[ic] * vt1[1] + l3[ic] * vt2[1]
+        px = np.clip((tu * (tw - 1)).astype(np.int32), 0, tw - 1)
+        py = np.clip(((1.0 - tv) * (th - 1)).astype(np.int32), 0, th - 1)
+        kusbakisi[y_min : y_max + 1, x_min : x_max + 1][ic] = gri_goruntu[py, px]
+        gecerli[y_min : y_max + 1, x_min : x_max + 1][ic] = True
+
+    if int(gecerli.sum()) < 200:
+        raise ValueError("Altlık kâğıdı yüzeyi kuşbakışı düzleme izdüşürülemedi.")
+
     ort = float(kusbakisi[gecerli].mean())
     dolu = np.where(gecerli, kusbakisi, ort)
 
-    # Koyu ızgara çizgilerini öne çıkaran yerel yüksek-geçiren filtre
+    # Koyu ızgara çizgilerini öne çıkaran yerel yüksek-geçiren filtre + 3x3 maske sınır erozyonu
     cizgi_tepki = np.maximum(
         0.0,
         (dolu[:-2, 1:-1] + dolu[2:, 1:-1] + dolu[1:-1, :-2] + dolu[1:-1, 2:]) * 0.25
@@ -443,11 +457,20 @@ def kareli_kagit_olcegi_bul(klasor: Path, kare_mm: float = 5.0) -> dict:
         & gecerli[1:-1, :-2]
         & gecerli[1:-1, 2:]
         & gecerli[1:-1, 1:-1]
+        & gecerli[:-2, :-2]
+        & gecerli[2:, 2:]
+        & gecerli[:-2, 2:]
+        & gecerli[2:, :-2]
     )
     cizgi_tepki = np.where(ic_gecerli, cizgi_tepki, 0.0)
 
-    spektrum = np.abs(np.fft.fftshift(np.fft.fft2(cizgi_tepki)))
-    sh, sw = spektrum.shape
+    # Kare (1024x1024) 2B FFT + 90° dik simetri filtresi:
+    # Gerçek kareli kâğıtta yatay ve dikey çizgiler birbirine dik eşit aralıklıdır;
+    # tek yönlü maske kenarı yansımaları 90° çarpımında elenir.
+    n_fft = 1024
+    ham_spektrum = np.abs(np.fft.fftshift(np.fft.fft2(cizgi_tepki, s=(n_fft, n_fft))))
+    spektrum = np.sqrt(ham_spektrum * np.rot90(ham_spektrum))
+    sh, sw = n_fft, n_fft
     cy, cx = sh // 2, sw // 2
     yy, xx = np.ogrid[:sh, :sw]
     frekans_r = np.hypot((xx - cx) / float(sw), (yy - cy) / float(sh))
@@ -464,7 +487,7 @@ def kareli_kagit_olcegi_bul(klasor: Path, kare_mm: float = 5.0) -> dict:
     medyan = float(np.median(bant_degerleri)) + 1e-9
     snr = zirve / medyan
 
-    if snr < 6.5:
+    if snr < 5.5:
         raise ValueError(
             "Altlık yüzeyinde düzenli bir kareli kâğıt deseni tespit edilemedi "
             f"(sinyal oranı: {snr:.1f}). Lütfen kumpas ölçüsüyle ölçekleyin."

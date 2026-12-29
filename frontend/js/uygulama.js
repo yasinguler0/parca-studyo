@@ -5,7 +5,7 @@
  *   #/proje/<id>/tarama      -> 2. Tarama
  *   #/proje/<id>/olcek       -> 3. Ölçek ve Cetvel
  */
-import { istek, kacis, tarihMetni } from "./api.js";
+import { istek, kacis, tarihMetni, bildirimYaz } from "./api.js";
 import { AnaEkran } from "./ana-ekran.js";
 import { FotografAdimi } from "./fotograf-adimi.js";
 import { TaramaAdimi } from "./tarama-adimi.js";
@@ -26,11 +26,21 @@ const el = {
   girdiDuzenleAd: $("girdi-duzenle-adi"),
   girdiDuzenleAciklama: $("girdi-duzenle-aciklama"),
   btnDuzenleVazgec: $("btn-duzenle-vazgec"),
+  btnAyarlar: $("btn-ayarlar"),
+  modalAyarlar: $("modal-ayarlar"),
+  formAyarlar: $("form-ayarlar"),
+  ayarlarDurum: $("ayarlar-durum-kutusu"),
+  etiketMevcutAnahtar: $("etiket-mevcut-anahtar"),
+  girdiApiAnahtari: $("girdi-api-anahtari"),
+  secimAiModel: $("secim-ai-model"),
+  ayarlarVeriYolu: $("ayarlar-veri-yolu"),
+  btnAyarlarKapat: $("btn-ayarlar-kapat"),
 };
 
 const uygulama = {
   proje: null,
   aktifAdimAdi: null,
+  ayarlarModalAc,
   async projeyiYenile() {
     if (!this.proje) return null;
     const id = this.proje.id;
@@ -171,6 +181,57 @@ el.modalDuzenle.addEventListener("click", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !el.modalDuzenle.hidden) duzenleModalKapat();
+  if (e.key === "Escape" && !el.modalAyarlar.hidden) ayarlarModalKapat();
+});
+
+async function ayarlarModalAc() {
+  el.girdiApiAnahtari.value = "";
+  bildirimYaz(el.ayarlarDurum, "");
+  el.modalAyarlar.hidden = false;
+  try {
+    const a = await istek("/api/ayarlar");
+    el.etiketMevcutAnahtar.textContent = a.hazir ? `(Kayıtlı: ${a.maskeli_anahtar})` : "(Henüz girilmedi)";
+    el.secimAiModel.value = a.model || "gemini-2.5-flash";
+    el.ayarlarVeriYolu.textContent = a.veri_dizini || "";
+  } catch (err) {
+    bildirimYaz(el.ayarlarDurum, err.message, "hata");
+  }
+  el.girdiApiAnahtari.focus();
+}
+
+function ayarlarModalKapat() {
+  el.modalAyarlar.hidden = true;
+}
+
+el.btnAyarlar.addEventListener("click", ayarlarModalAc);
+el.btnAyarlarKapat.addEventListener("click", ayarlarModalKapat);
+el.modalAyarlar.addEventListener("click", (e) => {
+  if (e.target === el.modalAyarlar) ayarlarModalKapat();
+});
+
+el.formAyarlar.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const yanit = await istek("/api/ayarlar", {
+      method: "PUT",
+      json: {
+        api_anahtari: el.girdiApiAnahtari.value.trim(),
+        model: el.secimAiModel.value,
+      },
+    });
+    el.girdiApiAnahtari.value = "";
+    el.etiketMevcutAnahtar.textContent = yanit.hazir ? `(Kayıtlı: ${yanit.maskeli_anahtar})` : "(Henüz girilmedi)";
+    bildirimYaz(
+      el.ayarlarDurum,
+      yanit.hazir ? `Ayarlar kaydedildi (${yanit.model}).` : "Model kaydedildi; AI kullanımı için API anahtarı da girin.",
+      yanit.hazir ? "basari" : "uyari"
+    );
+    if (aktifAdim && typeof aktifAdim.ayarlarGuncellendi === "function") {
+      aktifAdim.ayarlarGuncellendi();
+    }
+  } catch (err) {
+    bildirimYaz(el.ayarlarDurum, err.message, "hata");
+  }
 });
 
 el.formDuzenle.addEventListener("submit", async (e) => {

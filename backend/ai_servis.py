@@ -23,16 +23,14 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from dotenv import load_dotenv
 from PIL import Image
 from pydantic import BaseModel, Field
 
+from backend.ayarlar import ayarlari_oku
 from backend.cad_motor import cad_tarama_farki_hesapla, katmanli_cad_uret
 from backend.goruntu_uret import cok_acili_ozet_uret, stl_cok_acili_ozet_uret
 from backend.projeler import FOTO_UZANTILARI, json_oku, kucuk_resim_uret, simdi_iso
 
-KOK_DIZIN = Path(__file__).resolve().parent.parent
-ENV_YOLU = KOK_DIZIN / ".env"
 VARSAYILAN_MODEL = "gemini-2.5-flash"
 YEDEK_MODELLER = ["gemini-2.5-flash", "gemini-3.8-flash"]
 
@@ -95,15 +93,12 @@ class KatmanDuzeltme(BaseModel):
 
 
 def ai_durum() -> dict:
-    load_dotenv(ENV_YOLU, override=True)
-    anahtar = (os.getenv("GEMINI_API_KEY") or "").strip()
-    gecerli = bool(anahtar) and "buraya-" not in anahtar.lower()
-    model = (os.getenv("GEMINI_MODEL") or VARSAYILAN_MODEL).strip() or VARSAYILAN_MODEL
+    bilgi = ayarlari_oku()
     return {
-        "hazir": gecerli,
-        "saglayici": "gemini",
-        "model": model,
-        "env_yolu": str(ENV_YOLU),
+        "hazir": bilgi["hazir"],
+        "saglayici": bilgi["saglayici"],
+        "model": bilgi["model"],
+        "env_yolu": bilgi["env_yolu"],
     }
 
 
@@ -298,7 +293,7 @@ def _gemini_cagir(icerik: list, sema: type[BaseModel], sistem: str, sicaklik: fl
     durum = ai_durum()
     if not durum["hazir"]:
         raise RuntimeError(
-            f"GEMINI_API_KEY tanımlı değil. Lütfen anahtarınızı {ENV_YOLU} dosyasına ekleyin."
+            "GEMINI_API_KEY tanımlı değil. Sağ üstteki '⚙ AI Ayarları' düğmesinden Gemini API anahtarınızı kaydedin."
         )
     istemci = genai.Client(
         api_key=os.getenv("GEMINI_API_KEY"),

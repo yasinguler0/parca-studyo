@@ -26,6 +26,7 @@ from typing import Optional
 import numpy as np
 from scipy.spatial import cKDTree
 
+from backend.ayarlar import python_alt_komut
 from backend.geometri import _obj_ayristir, taramayi_analiz_et_ve_temizle
 
 KATMANLI_CALISTIRICI = r'''
@@ -127,15 +128,13 @@ def katmanli_cad_uret(
 
     try:
         sonuc = subprocess.run(
-            [
-                sys.executable,
-                "-c",
+            python_alt_komut(
                 KATMANLI_CALISTIRICI,
                 str(katman_yolu),
                 str(param_yolu),
                 str(stl_yolu),
                 str(step_yolu),
-            ],
+            ),
             capture_output=True,
             text=True,
             timeout=zaman_asimi,

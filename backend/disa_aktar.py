@@ -20,6 +20,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Optional
 
+from backend.ayarlar import python_alt_komut
 from backend.projeler import json_oku, json_yaz, simdi_iso
 
 VARSAYILAN_TOLERANS = {
@@ -305,16 +306,14 @@ def baski_modeli_uret(
 
     try:
         sonuc = subprocess.run(
-            [
-                sys.executable,
-                "-c",
+            python_alt_komut(
                 BASKI_CALISTIRICI,
                 str(katman_yolu),
                 str(param_yolu),
                 str(ayar_yolu),
                 str(stl_yolu),
                 str(step_yolu),
-            ],
+            ),
             capture_output=True,
             text=True,
             timeout=zaman_asimi,

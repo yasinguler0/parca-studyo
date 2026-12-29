@@ -32,6 +32,13 @@ from backend.ai_servis import (
     gemini_katman_revize,
     taslak_katmanlara_gecir,
 )
+from backend.ayarlar import (
+    arayuz_dizini,
+    ayarlari_kaydet,
+    ayarlari_oku,
+    tarayici_yolu,
+    veri_dizini,
+)
 from backend.goruntu_uret import stl_cok_acili_ozet_uret
 from backend.cad_motor import (
     cad_tarama_farki_hesapla,
@@ -62,12 +69,11 @@ from backend.projeler import (
     tarama_obj_var_mi,
 )
 
-KOK_DIZIN = Path(__file__).resolve().parent.parent
-ARAYUZ_DIZIN = KOK_DIZIN / "frontend"
-VERI_DIZIN = KOK_DIZIN / "data"
+ARAYUZ_DIZIN = arayuz_dizini()
+VERI_DIZIN = veri_dizini()
 PROJE_DIZIN = VERI_DIZIN / "projeler"
 ESKI_ORNEK = VERI_DIZIN / "aktif_tarama"
-TARAYICI = KOK_DIZIN / "scanner" / ".build" / "release" / "parca-tarama"
+TARAYICI = tarayici_yolu()
 TARAMA_DOSYA_UZANTILARI = {".obj", ".mtl", ".png", ".jpg", ".jpeg", ".webp"}
 
 depo = ProjeDeposu(PROJE_DIZIN)
@@ -650,6 +656,21 @@ def _cad_taslak_yaniti(pid: str, taslak: Optional[dict]) -> dict:
 @app.get("/api/ai/durum")
 def ai_durum_getir() -> dict:
     return ai_durum()
+
+
+class AyarGuncelleIstegi(BaseModel):
+    api_anahtari: Optional[str] = Field(default=None, max_length=300)
+    model: Optional[str] = Field(default=None, max_length=80)
+
+
+@app.get("/api/ayarlar")
+def ayarlari_getir() -> dict:
+    return ayarlari_oku()
+
+
+@app.put("/api/ayarlar")
+def ayarlari_guncelle(istek: AyarGuncelleIstegi) -> dict:
+    return ayarlari_kaydet(istek.api_anahtari, istek.model)
 
 
 @app.get("/api/ekipmanlar")
