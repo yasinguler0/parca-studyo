@@ -143,9 +143,29 @@ def _yukseklik_haritasi_oyuk_analizi(X_mm: np.ndarray, Y_mm: np.ndarray, Z_mm: n
         return sonuclar
 
     ust_esik = max(z_tepe - max(1.2, z_tepe * 0.18), 0.5)
+    # Üstten görünüm bounding-box doluluk oranı + 24x14 kaba 2B siluet haritası (X: 0..boy, Y: 0..en)
+    ic_grid = z_grid[2:-2, 2:-2]
+    ust_doluluk_yuzde = round(100.0 * float((ic_grid >= 0.0).mean()), 1) if ic_grid.size > 0 else 100.0
+    siluet_satirlari: list[str] = []
+    if ic_grid.size > 0:
+        dolu_xy = ic_grid >= 0.0
+        sh, sw = dolu_xy.shape
+        n_satir, n_sutun = 12, 24
+        for r in range(n_satir - 1, -1, -1):  # Üstten (Y=en) alta (Y=0)
+            y1 = int(r * sh / n_satir)
+            y2 = max(y1 + 1, int((r + 1) * sh / n_satir))
+            y_mm = round((r + 0.5) * en / n_satir, 0)
+            satir = []
+            for c in range(n_sutun):
+                x1 = int(c * sw / n_sutun)
+                x2 = max(x1 + 1, int((c + 1) * sw / n_sutun))
+                satir.append("#" if float(dolu_xy[y1:y2, x1:x2].mean()) >= 0.35 else ".")
+            siluet_satirlari.append(f"Y={int(y_mm):3d}mm | {''.join(satir)}")
     return {
         "ust_yuzey_oyuklari": kapali_ic_bolgeler(z_grid >= ust_esik, derinlik_hesapla=True),
         "boydan_boya_delikler": kapali_ic_bolgeler(z_grid >= 0.0, derinlik_hesapla=False),
+        "ust_gorunum_doluluk_yuzde": ust_doluluk_yuzde,
+        "ust_siluet_haritasi": siluet_satirlari,
     }
 
 

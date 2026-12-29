@@ -180,7 +180,7 @@ def proje_ai_baglami_hazirla(
         satirlar.append(f"PARÇA AÇIKLAMASI VE ÇALIŞMA ŞEKLİ (KULLANICI BİLGİSİ): {parca_aciklamasi}")
     else:
         satirlar.append("PARÇA AÇIKLAMASI VE ÇALIŞMA ŞEKLİ: (Kullanıcı ek açıklama girmedi)")
-    satirlar.append("HEDEF ÜRETİM: Qidi Q2 3D yazıcı, ASA mühendislik filamenti.")
+    satirlar.append("HEDEF ÜRETİM: 3D yazıcıda (FDM) basılabilir, ölçülebilir parametrik katı model.")
 
     if olcek and katsayi:
         kesinlik = "KESİN KUMPAS/CETVEL ÖLÇÜSÜ" if olcek.get("durum") == "olculdu" else "KARELİ ALTLIK ÖN TAHMİNİ (±0.8 mm sapabilir)"
@@ -198,9 +198,23 @@ def proje_ai_baglami_hazirla(
             f"X={eksen_ozeti['boy_x']}, Y={eksen_ozeti['en_y']}, Z={eksen_ozeti['yukseklik_z']}."
         )
 
-    # 2.5B Matematiksel Oyuk ve Kademe Analizi
+    # 2.5B Matematiksel Oyuk, Kademe ve Doluluk Analizi
     oyuk = eksen_ozeti.get("oyuk_analizi")
     if oyuk:
+        doluluk = oyuk.get("ust_gorunum_doluluk_yuzde")
+        if doluluk is not None and doluluk < 86.0:
+            satirlar.append(
+                f"GEOMETRİ UYARISI: Üst görünümde bounding-box doluluk oranı yalnızca %{doluluk}! "
+                "Bu obje kesinlikle düz bir dikdörtgen prizma (tek Box) DEĞİLDİR; görsellerdeki yarık, "
+                "çıkıntı, silindirik pim/kilit gövdesi, basamak veya kavislerin tamamını ayrı katmanlar "
+                "ve bağımsız kumpas parametreleriyle modellemek ZORUNDASIN."
+            )
+        siluet = oyuk.get("ust_siluet_haritasi") or []
+        if siluet:
+            satirlar.append(
+                f"ÜST GÖRÜNÜM (X-Y) DOLU (#) / BOŞ (.) SİLUET HARİTASI (soldan sağa X=0..{eksen_ozeti['boy_x']} mm, alttan üste Y=0..{eksen_ozeti['en_y']} mm):\n"
+                + "\n".join(siluet)
+            )
         ust_oyuklar = oyuk.get("ust_yuzey_oyuklari") or []
         alt_delikler = oyuk.get("boydan_boya_delikler") or []
         if ust_oyuklar:
@@ -297,7 +311,7 @@ def _gemini_cagir(icerik: list, sema: type[BaseModel], sistem: str, sicaklik: fl
         )
     istemci = genai.Client(
         api_key=os.getenv("GEMINI_API_KEY"),
-        http_options=types.HttpOptions(timeout=38000),
+        http_options=types.HttpOptions(timeout=65000),
     )
     adaylar = [durum["model"]] + [m for m in YEDEK_MODELLER if m != durum["model"]]
     deneme_sirasi = [adaylar[0], adaylar[0]] + adaylar[1:]
@@ -307,7 +321,7 @@ def _gemini_cagir(icerik: list, sema: type[BaseModel], sistem: str, sicaklik: fl
         try:
             ek_ayar = {}
             if "2.5" in m:
-                ek_ayar["thinking_config"] = types.ThinkingConfig(thinking_budget=1024)
+                ek_ayar["thinking_config"] = types.ThinkingConfig(thinking_budget=4096)
             yanit = istemci.models.generate_content(
                 model=m,
                 contents=icerik,
@@ -347,36 +361,41 @@ def _gemini_cagir(icerik: list, sema: type[BaseModel], sistem: str, sicaklik: fl
 
 
 SISTEM_YONERGESI = """
-Sen 3D baskı (Qidi Q2, ASA) ve tersine mühendislik uzmanı bir CAD mühendisisin.
+Sen 3D baskı ve tersine mühendislik uzmanı bir CAD mühendisisin.
 Modeli SIRALI ÖZELLİK KATMANLARI (Feature Tree) olarak kurar ve revize edersin.
 
 KESİN KURALLAR:
 1. GÖRSEL + SAYISAL + İŞLEVSEL VERİ BİRLEŞTİRME:
-   - Kullanıcı `PARÇA AÇIKLAMASI VE ÇALIŞMA ŞEKLİ` girdiyse (örn. hangi motosiklet/araç parçası olduğu, nereye oturduğu, pim/tırnak/rulman/yay yuvası gibi çalışma görevi), parçanın işlevini, kritik geçme yüzeylerini, katman kurgusunu ve kullanıcıya soracağın ölçü açıklamalarını bu bilgiye göre şekillendir.
-   - Sana hem 10 mm kılavuz ızgaralı 4 açılı görüntüler, hem (varsa) gerçek fotoğraflar, hem de
-     3B yükseklik haritasından otomatik ölçülmüş OYUK/DELİK TABLOSU verilir.
-   - Delik merkezlerini ezbere `Boy/4, Boy/2, 3*Boy/4` diye BÖLME! Sayısal oyuk tablosundaki
-     `sol_kenardan_x_mm`, `merkez_y_mm`, `yaklasik_cap_mm` ve `basamak_derinlik_mm` değerlerini esas al!
+   - Kullanıcı `PARÇA AÇIKLAMASI VE ÇALIŞMA ŞEKLİ` girdiyse (örn. objenin görevi, nereye oturduğu, pim/tırnak/yarık/yay yuvası gibi çalışma şekli), objenin işlevini, kritik geçme yüzeylerini, katman kurgusunu ve kullanıcıya soracağın ölçü açıklamalarını bu bilgiye göre şekillendir.
+   - Sana hem 10 mm kılavuz ızgaralı 4 açılı görüntüler (Üst X-Y, İzometrik, Ön X-Z, Yan Y-Z), hem (varsa) gerçek fotoğraflar, hem de 3B yükseklik haritası analizi verilir.
+   - `ozellikler` listesinde belirttiğin HER geometrik özelliği (yarık/kanal, dışa taşan silindirik pim/boss, yan çıkıntı, kademe, delik, eğik kesim, kavis) MUTLAKA `katmanlar` içinde gerçek `build123d` geometrisi olarak modelle!
+   - ASLA yalnızca tek bir dikdörtgen kutu (`1 katman, 3 parametre`) üretip diğer özellikleri metinde bırakma! Karmaşık bir objede en az 2–5 mantıksal katman ve kullanıcının kumpasla tek tek ölçmesi gereken 6–15 bağımsız parametre olmalıdır (örn: gövde boy/en/kalınlık, yarık genişliği/derinliği, üst kol et kalınlığı, silindirik pim çapı, pim çıkıntı uzunluğu, pim merkez konumu, delik çapı ve konumları).
+   - Delik merkezlerini ezbere `Boy/4, Boy/2, 3*Boy/4` diye BÖLME! Görseldeki 10 mm ızgaradan ve sayısal oyuk tablosundan gerçek konumları oku.
    - Yan yana iki yuva/delik arasında `d` mm dolu duvar varsa merkezler arası mesafe MUTLAKA
-     `|x2 - x1| >= (en_genis_cap_1 / 2) + (en_genis_cap_2 / 2) + d` şartını sağlamalıdır!
-2. BAĞIMSIZ PARAMETRELER: Her delik, yuva, pim veya kesik için KENDİ BAĞIMSIZ konum ve ölçü
-   parametrelerini tanımla (örn: delik_1_sol_mesafe, delik_1_cap, delik_2_sol_mesafe...).
-   ASLA GridLocations kullanma. Tüm `deger_mm` değerleri > 0 olmalıdır.
-3. KATMANLI BUILD123D KODU:
+     `|x2 - x1| >= (en_genis_cap_1 / 2) + (en_genis_cap_2 / 2) + d` şartını sağlamalıdır.
+2. BAĞIMSIZ PARAMETRELER VE KUMPAS REHBERİ:
+   - Her delik, yarık, çıkıntı, pim, kol veya kesik için KENDİ BAĞIMSIZ ölçü parametrelerini tanımla.
+   - ASLA `GridLocations` kullanma. Tüm `deger_mm` değerleri > 0 olmalıdır.
+   - Her parametrenin `ad` ve `aciklama` alanı kullanıcının eline kumpası aldığında tam olarak iki ucunu nereye koyacağını anlayacağı kadar somut olsun (örn: "Disk geçiş yarığı genişliği (iki metal yüzey arası boşluk)", "Üst/yan silindirik kilit pimi dış çapı", "Kilit piminin gövdeden dışa çıkıntı uzunluğu").
+3. KATMANLI BUILD123D KODU VE KOORDİNAT SİSTEMİ (CETVELLE BİREBİR AYNI!):
+   - Tüm koordinatlar `tarama_4aci.png` üzerindeki 10 mm cetvel eksenleriyle BİREBİR aynıdır:
+     * `X`: `0` (sol kenar) → `govde_boy` (sağ kenar)
+     * `Y`: `0` (alt kenar) → `govde_en` (üst kenar)
+     * `Z`: `0` (taban) → `govde_kalinlik` (tepe)
+   - Bu sayede görselde ve siluet haritasında gördüğün `(X, Y, Z)` milimetre değerlerini hiç dönüşüm yapmadan doğrudan `Locations((x, y, z))` içine yazabilirsin!
    - Her katman `from build123d import *` ile başlamalı ve `def adim(parca, p):` tanımlamalıdır.
    - İLK KATMAN: ana gövdeyi oluşturur ve `return b.part` döndürür:
-     ```python
-     from build123d import *
-
-     def adim(parca, p):
-         with BuildPart() as b:
-             Box(p["govde_boy"], p["govde_en"], p["govde_kalinlik"], align=(Align.CENTER, Align.CENTER, Align.MIN))
-         return b.part
-     ```
-   - SONRAKİ HER KATMAN: `with BuildPart() as b:` içinde MUTLAKA `add(parca)` ile önceki katmanların
-     sonucunu alır ve SADECE kendi özelliğini ekler/çıkarır, sonra `return b.part` döndürür.
-   - Kademeli üst yuva varsa ayrı bir katman olarak `z = p["govde_kalinlik"] - p["..._derinlik"]`
-     konumundan `Cylinder(..., align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)` ile çıkar.
+     * Düz dikdörtgen olmayan, eğimli/kavisli/L-formlu dış kontur varsa `with BuildSketch():` içinde `Polygon([(x0,y0), (x1,y1), ...], align=None)` + `extrude(amount=p["govde_kalinlik"])` kullan! (Örn: alt-sol köşesi boş olan bir gövdeyi kutu yerine gerçek kontur poligonuyla çiz!)
+     * Dikdörtgen gövde ise `Box(p["govde_boy"], p["govde_en"], p["govde_kalinlik"], align=(Align.MIN, Align.MIN, Align.MIN))` kullan.
+   - SONRAKİ HER KATMAN: `with BuildPart() as b:` içinde MUTLAKA `add(parca)` ile önceki katmanların sonucunu alır ve SADECE kendi özelliğini ekler (`Mode.ADD`) veya çıkarır (`Mode.SUBTRACT`), sonra `return b.part` döndürür:
+     * **Sağdan (`+X`) açık yarık / kanal kesimi (örn. disk yarığı):**
+       `with Locations((p["govde_boy"] - p["yarik_derinlik"], p["yarik_y_baslangic"], -1)): Box(p["yarik_derinlik"] + 2, p["yarik_genislik"], p["govde_kalinlik"] + 2, align=(Align.MIN, Align.MIN, Align.MIN), mode=Mode.SUBTRACT)`
+     * **Alt kenardan (`-Y`, yani `Y=0` tarafına) dışa taşan silindirik çıkıntı / pim / kilit yuvası:**
+       Ana gövdeyi `Y = p["kilit_cikinti"]` konumundan başlatıp `govde_en - p["kilit_cikinti"]` genişliğinde yap ki silindir gövdenin içine gömülmeden gerçekten dışarı taşsın:
+       `with Locations((p["kilit_x"], p["kilit_cikinti"] / 2, p["govde_kalinlik"] / 2)) * Rotation(90, 0, 0): Cylinder(radius=p["kilit_cap"] / 2, height=p["kilit_cikinti"] + 6, align=(Align.CENTER, Align.CENTER, Align.CENTER), mode=Mode.ADD)`
+     * **X eksenine bakan yatay silindir:** `Rotation(0, 90, 0) * Cylinder(...)`
+     * **Kademeli üst yuva:** `Locations((x, y, p["govde_kalinlik"] - derinlik))` üzerinde `Cylinder(..., align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)`
+     * **Köşe yuvarlatma / pah:** Kullanıcı ölçü değiştirdiğinde patlamaması için `fillet`/`chamfer` çağrılarını `try: ... except Exception: pass` içine alabilirsin.
    - ASLA içi `pass` olan sahte/boş katman üretme! Tüm ölçüler `p["<id>"]` sözlüğünden gelsin.
 """
 
@@ -452,57 +471,125 @@ def gemini_ile_analiz_et(
     if ek_not.strip():
         istek_metni += f"\nKULLANICI NOTU: {ek_not.strip()}\n"
     istek_metni += (
-        "\nParçayı ayrı mantıksal katmanlara bölerek (ör. 1. Ana Gövde, 2. Boydan Boya Delikler, "
-        "varsa 3. Kademeli Üst Yuvalar / Basamaklar) modelle. Hem görselleri hem otomatik 3B yükseklik haritası "
-        "oyuk tablosunu kullanarak merkezleri ve çapları yüksek doğrulukla kur."
+        "\nObjeyi ayrı mantıksal katmanlara bölerek (ör. 1. Ana Gövde, 2. Yarık / Kanal / Kesikler, "
+        "3. Çıkıntı / Silindirik Pim / Kilit Gövdesi, 4. Delikler / Kademeli Yuvalar / Yuvarlatmalar) "
+        "eksiksiz modelle. Sadece dış kutu üretme! Görsellerde gördüğün her çıkıntı, yarık, boşluk, pim "
+        "ve delik için hem gerçek CAD katmanı hem de kullanıcının kumpasla ölçeceği bağımsız parametreleri oluştur."
     )
 
     cikti, model_adi = _gemini_cagir([istek_metni, *goruntuler], TaslakCiktisi, SISTEM_YONERGESI, 0.2)
 
-    param_sozluk = {p.id: max(0.05, float(p.deger_mm)) for p in cikti.parametreler}
-    katmanlar = [
-        {
-            "id": k.id,
-            "ad": k.ad,
-            "aciklama": k.aciklama,
-            "aktif": True,
-            "kilitli": (i == 0),
-            "kod": k.kod,
-        }
-        for i, k in enumerate(cikti.katmanlar)
-        if not _bos_katman_mi(k.kod)
-    ]
+    def _katmanlari_hazirla(kaynak_cikti: TaslakCiktisi) -> tuple[dict[str, float], list[dict]]:
+        p_soz = {p.id: max(0.05, float(p.deger_mm)) for p in kaynak_cikti.parametreler}
+        k_list = [
+            {
+                "id": k.id,
+                "ad": k.ad,
+                "aciklama": k.aciklama,
+                "aktif": True,
+                "kilitli": (i == 0),
+                "kod": k.kod,
+            }
+            for i, k in enumerate(kaynak_cikti.katmanlar)
+            if not _bos_katman_mi(k.kod)
+        ]
+        return p_soz, k_list
 
-    cad_sonuc = None
+    def _calistir_ve_onar(kaynak_cikti: TaslakCiktisi, mevcut_onarim: int) -> tuple[TaslakCiktisi, dict[str, float], list[dict], dict, str, int]:
+        p_soz, k_list = _katmanlari_hazirla(kaynak_cikti)
+        aktif_model = model_adi
+        son_cad = None
+        for deneme in range(3):
+            try:
+                son_cad = katmanli_cad_uret(k_list, p_soz, cad_klasoru)
+                break
+            except RuntimeError as e:
+                if deneme == 2:
+                    raise RuntimeError(f"AI katmanları 3 denemede çalıştırılamadı: {e}")
+                mevcut_onarim += 1
+                duz_istek = (
+                    f"Katmanlar çalıştırılırken şu hata oluştu:\n{e}\n\n"
+                    f"PARÇA BAĞLAMI:\n{baglam_metni}\n\n"
+                    f"PARAMETRELER: {json.dumps(p_soz, ensure_ascii=False)}\n"
+                    f"KATMANLAR:\n{json.dumps(k_list, ensure_ascii=False, indent=2)}\n\n"
+                    "Görseldeki parça geometrisini ve tüm katmanları koruyarak hatasız çalışacak şekilde düzelt."
+                )
+                kaynak_cikti, aktif_model = _gemini_cagir([duz_istek, tarama_im], TaslakCiktisi, SISTEM_YONERGESI, 0.1)
+                p_soz, k_list = _katmanlari_hazirla(kaynak_cikti)
+        assert son_cad is not None
+        return kaynak_cikti, p_soz, k_list, son_cad, aktif_model, mevcut_onarim
+
     onarim_sayisi = 0
-    for deneme in range(3):
-        try:
-            cad_sonuc = katmanli_cad_uret(katmanlar, param_sozluk, cad_klasoru)
-            break
-        except RuntimeError as e:
-            if deneme == 2:
-                raise RuntimeError(f"AI katmanları 3 denemede çalıştırılamadı: {e}")
-            onarim_sayisi += 1
-            # Hata onarımına görseli ve tam geometri bağlamını da ver (kör onarım yapmasın!)
-            duz_istek = (
-                f"Katmanlar çalıştırılırken şu hata oluştu:\n{e}\n\n"
-                f"PARÇA BAĞLAMI:\n{baglam_metni}\n\n"
-                f"PARAMETRELER: {json.dumps(param_sozluk, ensure_ascii=False)}\n"
-                f"KATMANLAR:\n{json.dumps(katmanlar, ensure_ascii=False, indent=2)}\n\n"
-                "Görseldeki parça geometrisini bozmadan katmanları hatasız çalışacak şekilde düzelt."
-            )
-            cikti_yeni, model_adi = _gemini_cagir([duz_istek, tarama_im], TaslakCiktisi, SISTEM_YONERGESI, 0.1)
-            param_sozluk = {p.id: max(0.05, float(p.deger_mm)) for p in cikti_yeni.parametreler}
-            cikti = cikti_yeni
-            katmanlar = [
-                {"id": k.id, "ad": k.ad, "aciklama": k.aciklama, "aktif": True, "kilitli": (i == 0), "kod": k.kod}
-                for i, k in enumerate(cikti.katmanlar)
-                if not _bos_katman_mi(k.kod)
-            ]
+    cikti, param_sozluk, katmanlar, cad_sonuc, model_adi, onarim_sayisi = _calistir_ve_onar(cikti, onarim_sayisi)
 
-    assert cad_sonuc is not None
-    stl_cok_acili_ozet_uret(cad_klasoru / cad_sonuc["stl_dosyasi"], cad_klasoru / "cad_4aci.png")
+    cad_4aci_yolu = cad_klasoru / "cad_4aci.png"
+    stl_cok_acili_ozet_uret(cad_klasoru / cad_sonuc["stl_dosyasi"], cad_4aci_yolu)
     fark = cad_tarama_farki_hesapla(tarama_klasoru, cad_klasoru / cad_sonuc["stl_dosyasi"], katsayi)
+
+    # Otomatik Kalite ve Eksik Özellik Denetimi:
+    # Eğer AI sadece tek düz kutu ürettiyse (<= 1 katman veya <= 3 parametre) YA DA
+    # taramayla ortalama fark > 3.5 mm çıktıysa, kendi ürettiği CAD'i (cad_4aci.png) ve
+    # hedef taramayı yan yana gösterip 1 tur görsel iyileştirme yaptır!
+    doluluk_yuzde = (eksen_ozeti.get("oyuk_analizi") or {}).get("ust_gorunum_doluluk_yuzde", 100.0)
+    cok_basit_mi = (len(katmanlar) <= 1 or len(param_sozluk) <= 3) and (len(cikti.ozellikler) >= 2 or doluluk_yuzde < 86.0)
+    sapma_yuksek_mi = bool(fark and fark.get("ortalama_mm", 0.0) > 3.5)
+
+    if cok_basit_mi or sapma_yuksek_mi:
+        try:
+            iyilestirme_gorselleri = [tarama_im]
+            if cad_4aci_yolu.is_file():
+                iyilestirme_gorselleri.append(_gorsel_kucult(cad_4aci_yolu))
+            iyilestirme_gorselleri.extend(fotolar[:2])
+            sapma_aciklama = (
+                f"Ortalama yüzey farkı {fark['ortalama_mm']} mm, en büyük (%98) {fark['en_buyuk_mm']} mm, "
+                f"en çok sapan bölge: {fark['en_cok_sapan_bolge']}."
+                if fark
+                else "Model yalnızca basit dış kutu olarak üretilmiş."
+            )
+            iyilestirme_istegi = (
+                "1. GÖRSEL: HEDEF TARAMA (gerçek fiziksel obje, 10 mm ızgaralı 4 açı).\n"
+                "2. GÖRSEL: SENİN İLK ÜRETTİĞİN CAD TASLAĞI (10 mm ızgaralı 4 açı).\n"
+                "SONRAKİ GÖRSELLER: Gerçek fotoğraflar.\n\n"
+                f"KALİTE DENETİMİ BAŞARISIZ OLDU: {sapma_aciklama}\n"
+                f"İlk taslağında yalnızca {len(katmanlar)} katman ve {len(param_sozluk)} parametre vardı, "
+                f"oysa tespit edilen özellikler: {json.dumps(cikti.ozellikler, ensure_ascii=False)}.\n\n"
+                f"{baglam_metni}\n\n"
+                "GÖREVİN: 1. görseldeki gerçek geometri ile 2. görseldeki kendi taslağını karşılaştır!\n"
+                "- Eksik olan tüm yarık/kanalları (Mode.SUBTRACT), dışa çıkan silindirik pim/kilit gövdelerini (Rotation + Cylinder), "
+                "eğimli/kavisli dış konturları (BuildSketch + Polygon / fillet) ve delikleri AYRI KATMANLAR olarak ekle.\n"
+                "- Kullanıcının kumpasla tek tek ölçmesi gereken TÜM kritik ölçüleri (çaplar, çıkıntı uzunlukları, "
+                "yarık/iki yüzey arası mesafe, et kalınlıkları, konumlar) bağımsız parametreler olarak oluştur."
+            )
+            yeni_cikti, yeni_model = _gemini_cagir(
+                [iyilestirme_istegi, *iyilestirme_gorselleri], TaslakCiktisi, SISTEM_YONERGESI, 0.2
+            )
+            yeni_cikti, yeni_p, yeni_k, yeni_cad, yeni_model, onarim_sayisi = _calistir_ve_onar(
+                yeni_cikti, onarim_sayisi
+            )
+            yeni_fark = cad_tarama_farki_hesapla(tarama_klasoru, cad_klasoru / yeni_cad["stl_dosyasi"], katsayi)
+            # Yeni taslak daha zengin veya daha düşük sapmalıysa onu kabul et
+            daha_iyi_mi = (
+                (len(yeni_k) > len(katmanlar) or len(yeni_p) > len(param_sozluk))
+                and (not fark or not yeni_fark or yeni_fark["ortalama_mm"] <= fark["ortalama_mm"] + 1.0)
+            ) or (fark and yeni_fark and yeni_fark["ortalama_mm"] < fark["ortalama_mm"])
+            if daha_iyi_mi:
+                cikti, param_sozluk, katmanlar, cad_sonuc, model_adi, fark = (
+                    yeni_cikti,
+                    yeni_p,
+                    yeni_k,
+                    yeni_cad,
+                    yeni_model,
+                    yeni_fark,
+                )
+                stl_cok_acili_ozet_uret(cad_klasoru / cad_sonuc["stl_dosyasi"], cad_4aci_yolu)
+            else:
+                # Eski modeli geri yaz (cad_klasoru üzerine yazıldığı için)
+                katmanli_cad_uret(katmanlar, param_sozluk, cad_klasoru)
+                stl_cok_acili_ozet_uret(cad_klasoru / cad_sonuc["stl_dosyasi"], cad_4aci_yolu)
+        except Exception:
+            # İyileştirme başarısız olursa çalışan ilk modeli koru
+            katmanli_cad_uret(katmanlar, param_sozluk, cad_klasoru)
+            stl_cok_acili_ozet_uret(cad_klasoru / cad_sonuc["stl_dosyasi"], cad_4aci_yolu)
 
     return {
         "tarih": simdi_iso(),
