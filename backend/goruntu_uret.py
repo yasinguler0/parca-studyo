@@ -20,6 +20,8 @@ from typing import Optional
 
 import numpy as np
 from PIL import Image, ImageDraw
+from scipy import ndimage
+from scipy.spatial import ConvexHull
 
 from backend.cad_motor import _stl_noktalari_oku
 from backend.geometri import _obj_ayristir, taramayi_analiz_et_ve_temizle
@@ -63,6 +65,209 @@ def _ucgenlerden_yogun_ornekle(ucgen_koseleri: np.ndarray, hedef_nokta: int = 42
         + r1 * (1.0 - r2) * v1[secilen_idx]
         + r1 * r2 * v2[secilen_idx]
     )
+
+
+def _rdp_sadelestir(P: np.ndarray, eps: float) -> np.ndarray:
+    if len(P) < 3:
+        return P
+    a, b = P[0], P[-1]
+    ab = b - a
+    L2 = float(np.dot(ab, ab))
+    if L2 < 1e-12:
+        d = np.linalg.norm(P - a, axis=1)
+    else:
+        t = np.clip(((P - a) @ ab) / L2, 0.0, 1.0)
+        proj = a + np.outer(t, ab)
+        d = np.linalg.norm(P - proj, axis=1)
+    i = int(np.argmax(d))
+    if float(d[i]) > eps:
+        sol = _rdp_sadelestir(P[: i + 1], eps)
+        sag = _rdp_sadelestir(P[i:], eps)
+        return np.vstack([sol[:-1], sag])
+    return np.vstack([a, b])
+
+
+def _kontur_ve_yan_cikinti_cikar(X_mm: np.ndarray, Y_mm: np.ndarray, Z_mm: np.ndarray) -> dict:
+    """
+    Taramadan:
+    1) Gerçek 2B dış sınır poligonunu (`dis_kontur_xy` — kavisler ve açık yarıklar dahil),
+    2) Tam kalınlıklı ana gövdenin pürüzsüz dış kabuk poligonunu (`ana_kabuk_xy` — yan orta-Z
+       silindirleri hariç, açık yarık köprülenmiş kavisli sırt profili),
+    3) Orta-Z yüksekliğinde yandan dışa taşan silindirik pim/kilit çıkıntılarını (`yan_cikintilar`)
+    otomatik çıkarır.
+    """
+    x0 = X_mm - float(X_mm.min())
+    y0 = Y_mm - float(Y_mm.min())
+    z0 = Z_mm - float(Z_mm.min())
+    boy = float(x0.max())
+    en = float(y0.max())
+    z_tepe = float(np.percentile(z0, 98))
+    if boy < 3.0 or en < 3.0 or z_tepe < 1.0:
+        return {"dis_kontur_xy": [], "ana_kabuk_xy": [], "yan_cikintilar": []}
+
+    huc = max(min(boy, en) / 68.0, 0.8)
+    pad = 3
+    gw = int(np.ceil(boy / huc)) + 2 * pad + 1
+    gh = int(np.ceil(en / huc)) + 2 * pad + 1
+    mask = np.zeros((gh, gw), dtype=bool)
+    z_min_g = np.full((gh, gw), 9999.0, dtype=np.float64)
+    z_max_g = np.full((gh, gw), -9999.0, dtype=np.float64)
+
+    ix = np.clip((x0 / huc).astype(np.int32) + pad, 0, gw - 1)
+    iy = np.clip((y0 / huc).astype(np.int32) + pad, 0, gh - 1)
+    mask[iy, ix] = True
+    np.minimum.at(z_min_g, (iy, ix), z0)
+    np.maximum.at(z_max_g, (iy, ix), z0)
+
+    temiz = ndimage.binary_closing(mask, structure=np.ones((3, 3)))
+    temiz = ndimage.binary_opening(temiz, structure=np.ones((2, 2)))
+    lbl, n_lbl = ndimage.label(temiz)
+    if n_lbl > 0:
+        alanlar = ndimage.sum(temiz, lbl, range(1, n_lbl + 1))
+        temiz = lbl == (int(np.argmax(alanlar)) + 1)
+
+    # 1) Moore-Neighbor dış sınır takibi -> gerçek 2B kontur poligonu
+    dis_kontur_xy: list[list[float]] = []
+    ys, xs = np.where(temiz)
+    if len(xs) >= 12:
+        bas = (int(ys[0]), int(xs[0]))
+        yonler = [(0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1)]
+        iz = [bas]
+        cur = bas
+        geri = 4
+        for _ in range(gw * gh * 2):
+            bulundu = False
+            for k in range(1, 9):
+                di = (geri + k) % 8
+                ny, nx = cur[0] + yonler[di][0], cur[1] + yonler[di][1]
+                if 0 <= ny < gh and 0 <= nx < gw and temiz[ny, nx]:
+                    cur = (ny, nx)
+                    geri = (di + 4) % 8
+                    bulundu = True
+                    break
+            if not bulundu or cur == bas:
+                break
+            iz.append(cur)
+        if len(iz) >= 8:
+            pts_xy = np.array(
+                [[np.clip((c[1] - pad) * huc, 0.0, boy), np.clip((c[0] - pad) * huc, 0.0, en)] for c in iz],
+                dtype=np.float64,
+            )
+            eps = max(min(boy, en) * 0.024, 1.2)
+            yari = len(pts_xy) // 2
+            c1 = _rdp_sadelestir(pts_xy[: yari + 1], eps)
+            c2 = _rdp_sadelestir(pts_xy[yari:], eps)
+            birlesik = np.vstack([c1[:-1], c2[:-1]])
+            if len(birlesik) >= 4:
+                dis_kontur_xy = [[round(float(p[0]), 1), round(float(p[1]), 1)] for p in birlesik]
+
+    # 2) Dört dış kenardan içeri doğru dar kulak/pim çıkıntılarını ana gövdeden ayır
+    # (Sadece dış kenarlardan içeri doğru ilerler; böylece gövde ortasındaki dar boğazları kesmez!)
+    satir_gen = temiz.sum(axis=1) * huc
+    sutun_gen = temiz.sum(axis=0) * huc
+    ana_mask = temiz.copy()
+    for r in range(gh):
+        if satir_gen[r] == 0:
+            continue
+        if satir_gen[r] < boy * 0.32:
+            ana_mask[r, :] = False
+        else:
+            break
+    for r in range(gh - 1, -1, -1):
+        if satir_gen[r] == 0:
+            continue
+        if satir_gen[r] < boy * 0.32:
+            ana_mask[r, :] = False
+        else:
+            break
+    for c in range(gw):
+        if sutun_gen[c] == 0:
+            continue
+        if sutun_gen[c] < en * 0.24:
+            ana_mask[:, c] = False
+        else:
+            break
+    for c in range(gw - 1, -1, -1):
+        if sutun_gen[c] == 0:
+            continue
+        if sutun_gen[c] < en * 0.24:
+            ana_mask[:, c] = False
+        else:
+            break
+    ana_mask_temiz = ndimage.binary_opening(ana_mask, structure=np.ones((2, 2)))
+    if int(ana_mask_temiz.sum()) >= int(temiz.sum()) * 0.45:
+        ana_mask = ana_mask_temiz
+    else:
+        ana_mask = temiz.copy()
+
+    ana_kabuk_xy: list[list[float]] = []
+    gy, gx = np.where(ana_mask)
+    if len(gx) >= 15:
+        govde_pts = np.column_stack([
+            np.clip((gx - pad) * huc, 0.0, boy),
+            np.clip((gy - pad) * huc, 0.0, en),
+        ])
+        try:
+            hull = ConvexHull(govde_pts)
+            h_pts = govde_pts[hull.vertices]
+            min_adim = max(min(boy, en) * 0.045, 2.2)
+            sec = [h_pts[0]]
+            for pt in h_pts[1:]:
+                if float(np.linalg.norm(pt - sec[-1])) >= min_adim:
+                    sec.append(pt)
+            if len(sec) >= 4:
+                ana_kabuk_xy = [[round(float(p[0]), 1), round(float(p[1]), 1)] for p in sec]
+        except Exception:
+            pass
+
+    # 3) Ana gövde dışına taşan gerçek yan çıkıntıları tespit et (örn. alt/yan silindirik kilit pimi)
+    yan_aday = temiz & (~ndimage.binary_dilation(ana_mask, iterations=1))
+    yan_cikintilar: list[dict] = []
+    ylbl, yn = ndimage.label(yan_aday)
+    for li in range(1, yn + 1):
+        bol = ylbl == li
+        alan_mm2 = float(bol.sum()) * (huc ** 2)
+        if alan_mm2 < 35.0:
+            continue
+        by, bx = np.where(bol)
+        x_min_b = max(0.0, float((bx.min() - pad) * huc))
+        x_max_b = min(boy, float((bx.max() - pad + 1) * huc))
+        y_min_b = max(0.0, float((by.min() - pad) * huc))
+        y_max_b = min(en, float((by.max() - pad + 1) * huc))
+        gecerli_z = mask & bol
+        if int(gecerli_z.sum()) < 3:
+            continue
+        z_alt = float(np.percentile(z_min_g[gecerli_z], 10))
+        z_ust = float(np.percentile(z_max_g[gecerli_z], 90))
+        dx_b = round(x_max_b - x_min_b, 1)
+        dy_b = round(y_max_b - y_min_b, 1)
+        dz_b = round(z_ust - z_alt, 1)
+        yon = (
+            "alt kenardan (-Y, Y=0 yönüne) dışa taşan çıkıntı"
+            if y_min_b < 2.5
+            else "üst kenardan (+Y) dışa taşan çıkıntı"
+            if y_max_b > en - 2.5
+            else "sol kenardan (-X) dışa taşan çıkıntı"
+            if x_min_b < 2.5
+            else "sağ kenardan (+X) dışa taşan çıkıntı"
+        )
+        yan_cikintilar.append({
+            "yon": yon,
+            "x_aralik_mm": [round(x_min_b, 1), round(x_max_b, 1)],
+            "y_aralik_mm": [round(y_min_b, 1), round(y_max_b, 1)],
+            "z_aralik_mm": [round(max(0.0, z_alt), 1), round(min(z_tepe, z_ust), 1)],
+            "merkez_x_mm": round(0.5 * (x_min_b + x_max_b), 1),
+            "merkez_y_mm": round(0.5 * (y_min_b + y_max_b), 1),
+            "merkez_z_mm": round(0.5 * (z_alt + z_ust), 1),
+            "yaklasik_cap_mm": round(max(dx_b if "Y" in yon else dy_b, dz_b), 1),
+            "cikinti_uzunluk_mm": round(dy_b if "Y" in yon else dx_b, 1),
+        })
+
+    return {
+        "dis_kontur_xy": dis_kontur_xy,
+        "ana_kabuk_xy": ana_kabuk_xy,
+        "yan_cikintilar": yan_cikintilar,
+    }
 
 
 def _yukseklik_haritasi_oyuk_analizi(X_mm: np.ndarray, Y_mm: np.ndarray, Z_mm: np.ndarray) -> dict:
@@ -166,6 +371,7 @@ def _yukseklik_haritasi_oyuk_analizi(X_mm: np.ndarray, Y_mm: np.ndarray, Z_mm: n
         "boydan_boya_delikler": kapali_ic_bolgeler(z_grid >= 0.0, derinlik_hesapla=False),
         "ust_gorunum_doluluk_yuzde": ust_doluluk_yuzde,
         "ust_siluet_haritasi": siluet_satirlari,
+        **_kontur_ve_yan_cikinti_cikar(X_mm, Y_mm, Z_mm),
     }
 
 

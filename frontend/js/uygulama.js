@@ -19,6 +19,8 @@ const el = {
   ekmekAyrac: $("ekmek-ayrac"),
   ekmekProje: $("ekmek-proje-adi"),
   btnYenidenAdlandir: $("btn-yeniden-adlandir"),
+  ustOlcekRozeti: $("ust-olcek-rozeti"),
+  ustOlcekMetni: $("ust-olcek-metni"),
   projeBilgi: $("proje-bilgi"),
   adimBaglantilari: document.querySelectorAll("[data-adim]"),
   modalDuzenle: $("modal-proje-duzenle"),
@@ -65,8 +67,13 @@ const adimlar = {
 let aktifAdim = null;
 let rotaSayaci = 0;
 
+function olcekTamamMi(p) {
+  return Boolean(p && p.tarama_var && p.olcek_durumu === "olculdu");
+}
+
 function varsayilanAdim(p) {
-  if (p.tarama_var) return "olcum";
+  if (olcekTamamMi(p)) return "olcum";
+  if (p.tarama_var) return "olcek";
   if (p.foto_sayisi > 0) return "tarama";
   return "fotograf";
 }
@@ -78,6 +85,24 @@ function basligiCiz() {
   el.btnYenidenAdlandir.hidden = !p;
   el.ekmekProje.textContent = p ? p.ad : "";
   document.title = p ? `${p.ad} — Parça Stüdyosu` : "Parça Stüdyosu — Projeler";
+
+  if (!p || !p.tarama_var) {
+    el.ustOlcekRozeti.hidden = true;
+  } else {
+    el.ustOlcekRozeti.hidden = false;
+    const kat = Number(p.olcek_katsayisi);
+    const katMetin = Number.isFinite(kat) && kat > 0 ? ` • 1 br = ${kat.toFixed(2)} mm` : "";
+    if (p.olcek_durumu === "olculdu") {
+      el.ustOlcekRozeti.className = "rozet rozet-olculdu";
+      el.ustOlcekMetni.textContent = `Ölçüldü${katMetin}`;
+    } else if (p.olcek_durumu === "tahmin") {
+      el.ustOlcekRozeti.className = "rozet rozet-deneme";
+      el.ustOlcekMetni.textContent = `Ön Ölçek (Onay Bekliyor)${katMetin}`;
+    } else {
+      el.ustOlcekRozeti.className = "rozet rozet-tahmin";
+      el.ustOlcekMetni.textContent = "Ölçeklenmedi";
+    }
+  }
 }
 
 function solPaneliCiz() {
@@ -85,7 +110,9 @@ function solPaneliCiz() {
   if (!p) return;
   el.adimBaglantilari.forEach((a) => {
     const adim = a.dataset.adim;
-    const kilitli = (adim === "olcek" || adim === "olcum" || adim === "disa-aktar") && !p.tarama_var;
+    const taramaEksik = (adim === "olcek" || adim === "olcum" || adim === "disa-aktar") && !p.tarama_var;
+    const olcekEksik = (adim === "olcum" || adim === "disa-aktar") && !olcekTamamMi(p);
+    const kilitli = taramaEksik || olcekEksik;
     const aktif = adim === uygulama.aktifAdimAdi;
     a.classList.toggle("aktif", aktif);
     a.classList.toggle("pasif", kilitli);
@@ -93,7 +120,9 @@ function solPaneliCiz() {
     else a.removeAttribute("aria-current");
     if (kilitli) {
       a.removeAttribute("href");
-      a.title = "Önce tarama yapılmalı";
+      a.title = taramaEksik
+        ? "Önce 2. Tarama adımını tamamlayın"
+        : "Önce 3. Ölçek adımında referans ölçeği kaydedip onaylayın";
     } else {
       a.href = `#/proje/${p.id}/${adim}`;
       a.title = "";
@@ -145,7 +174,8 @@ async function rotayiCoz() {
   anaEkran.gizle();
   uygulama.proje = proje;
   let adim = m[2] || varsayilanAdim(proje);
-  if ((adim === "olcek" || adim === "olcum" || adim === "disa-aktar") && !proje.tarama_var) adim = varsayilanAdim(proje);
+  if (adim === "olcek" && !proje.tarama_var) adim = varsayilanAdim(proje);
+  if ((adim === "olcum" || adim === "disa-aktar") && !olcekTamamMi(proje)) adim = varsayilanAdim(proje);
   const hedef = `#/proje/${proje.id}/${adim}`;
   if (location.hash !== hedef) history.replaceState(null, "", hedef);
 

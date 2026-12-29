@@ -168,18 +168,34 @@ def katmanli_cad_uret(
     }
 
 
-def _stl_noktalari_oku(stl_yolu: Path) -> np.ndarray:
-    """Binary veya ASCII STL dosyasından üçgen köşeleri ve merkez noktalarını okur."""
+def _ucgenlerden_yuzey_ornekle(ucgenler: np.ndarray, hedef_nokta: int = 42000) -> np.ndarray:
+    """STL üçgen yüzeylerinden alan-ağırlıklı yoğun nokta bulutu örnekler (düz büyük yüzeylerde köşe yanılgısını önler)."""
+    if len(ucgenler) == 0:
+        return np.zeros((0, 3), dtype=np.float64)
+    v0 = ucgenler[:, 0, :]
+    v1 = ucgenler[:, 1, :]
+    v2 = ucgenler[:, 2, :]
+    alanlar = 0.5 * np.linalg.norm(np.cross(v1 - v0, v2 - v0), axis=1)
+    toplam_alan = float(alanlar.sum())
+    if toplam_alan <= 1e-12:
+        return ucgenler.reshape(-1, 3)
+    olasilik = alanlar / toplam_alan
+    rng = np.random.default_rng(23)
+    secilen = rng.choice(len(ucgenler), size=hedef_nokta, replace=True, p=olasilik)
+    r1 = np.sqrt(rng.random((hedef_nokta, 1)))
+    r2 = rng.random((hedef_nokta, 1))
+    return (1.0 - r1) * v0[secilen] + r1 * (1.0 - r2) * v1[secilen] + r1 * r2 * v2[secilen]
+
+
+def _stl_noktalari_oku(stl_yolu: Path, hedef_nokta: int = 42000) -> np.ndarray:
+    """Binary veya ASCII STL dosyasının üçgen YÜZEYLERİNDEN alan-ağırlıklı yoğun nokta örnekler."""
     ham = stl_yolu.read_bytes()
     if len(ham) > 84:
         n_ucgen = struct.unpack("<I", ham[80:84])[0]
         if 84 + n_ucgen * 50 == len(ham):
-            # Binary STL: her üçgen 12 float (normal + 3 köşe) + 2 bayt öznitelik
             dt = np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("attr", "<u2")])
             arr = np.frombuffer(ham[84:], dtype=dt)
-            koseler = arr["v"].reshape(-1, 3).astype(np.float64)
-            merkezler = arr["v"].mean(axis=1).astype(np.float64)
-            return np.vstack([koseler, merkezler])
+            return _ucgenlerden_yuzey_ornekle(arr["v"].astype(np.float64), hedef_nokta=hedef_nokta)
     # ASCII STL yedek okuyucu
     pts = []
     for satir in ham.decode("utf-8", errors="ignore").splitlines():
@@ -188,7 +204,12 @@ def _stl_noktalari_oku(stl_yolu: Path) -> np.ndarray:
             p = s.split()
             if len(p) >= 4:
                 pts.append([float(p[1]), float(p[2]), float(p[3])])
-    return np.array(pts, dtype=np.float64) if pts else np.zeros((0, 3))
+    if not pts:
+        return np.zeros((0, 3))
+    arr_pts = np.array(pts, dtype=np.float64)
+    if len(arr_pts) >= 3 and len(arr_pts) % 3 == 0:
+        return _ucgenlerden_yuzey_ornekle(arr_pts.reshape(-1, 3, 3), hedef_nokta=hedef_nokta)
+    return arr_pts
 
 
 def cad_tarama_farki_hesapla(
@@ -221,6 +242,7 @@ def cad_tarama_farki_hesapla(
         H = (V - merkez) @ normal
 
         en_iyi = None
+        en_iyi_derece = 0
         for derece in range(180):
             aci = np.radians(derece)
             ca, sa = float(np.cos(aci)), float(np.sin(aci))
@@ -229,19 +251,37 @@ def cad_tarama_farki_hesapla(
             alan = float((ru.max() - ru.min()) * (rw.max() - rw.min()))
             if en_iyi is None or alan < en_iyi[0]:
                 en_iyi = (alan, ru, rw)
+                en_iyi_derece = derece
         assert en_iyi is not None
         _, X, Y = en_iyi
-        if float(Y.max() - Y.min()) > float(X.max() - X.min()):
+        y_daha_uzun = float(Y.max() - Y.min()) > float(X.max() - X.min())
+        if y_daha_uzun:
             X, Y = Y, -X
         Z = H - (0.0 if analiz["zemin_temizlendi"] else float(H.min()))
 
+        # Tarama yüzeyinden de yoğun örnekleme al (büyük düz üçgenlerde doğru yüzey karşılaştırması için)
+        if len(veri["ucgenler"]) > 0:
+            FV = np.array([[k[0] for k in u[1]] for u in veri["ucgenler"]], dtype=np.int32)
+            T_pts = _ucgenlerden_yuzey_ornekle(V[FV], hedef_nokta=36000)
+        else:
+            T_pts = V
+        Ut = (T_pts - merkez) @ e1
+        Wt = (T_pts - merkez) @ e2
+        Ht = (T_pts - merkez) @ normal
+        ca_b, sa_b = float(np.cos(np.radians(en_iyi_derece))), float(np.sin(np.radians(en_iyi_derece)))
+        Xt = Ut * ca_b + Wt * sa_b
+        Yt = -Ut * sa_b + Wt * ca_b
+        if y_daha_uzun:
+            Xt, Yt = Yt, -Xt
+        Zt = Ht - (0.0 if analiz["zemin_temizlendi"] else float(H.min()))
+
         # Tarama noktalarını X=0, Y=0, Z_min=0 merkezli mm sistemine al
         tarama_mm = np.column_stack([
-            (X - 0.5 * (X.max() + X.min())) * katsayi,
-            (Y - 0.5 * (Y.max() + Y.min())) * katsayi,
-            Z * katsayi,
+            (Xt - 0.5 * (Xt.max() + Xt.min())) * katsayi,
+            (Yt - 0.5 * (Yt.max() + Yt.min())) * katsayi,
+            Zt * katsayi,
         ])
-        cad_mm = _stl_noktalari_oku(stl_yolu)
+        cad_mm = _stl_noktalari_oku(stl_yolu, hedef_nokta=36000)
         if len(cad_mm) < 10:
             return None
         # CAD'i de X=0, Y=0, Z_min=0 hizasına getir
@@ -251,34 +291,68 @@ def cad_tarama_farki_hesapla(
             cad_mm[:, 2] - cad_mm[:, 2].min(),
         ])
 
-        agac = cKDTree(cad_mm)
+        agac_cad = cKDTree(cad_mm)
         # Parça X-Y düzleminde 180° dönük olabileceğinden iki yönü de deneyip daha iyi oturanı seç
-        d0, _ = agac.query(tarama_mm)
+        d0, _ = agac_cad.query(tarama_mm)
         tarama_180 = np.column_stack([-tarama_mm[:, 0], -tarama_mm[:, 1], tarama_mm[:, 2]])
-        d180, _ = agac.query(tarama_180)
-        mesafeler, hizali_tarama = (d0, tarama_mm) if float(d0.mean()) <= float(d180.mean()) else (d180, tarama_180)
+        d180, _ = agac_cad.query(tarama_180)
+        d_taramadan_cada, hizali_tarama = (d0, tarama_mm) if float(d0.mean()) <= float(d180.mean()) else (d180, tarama_180)
 
-        ortalama = round(float(mesafeler.mean()), 2)
-        yuzde90 = round(float(np.percentile(mesafeler, 90)), 2)
-        en_buyuk = round(float(np.percentile(mesafeler, 98)), 2)
+        # Ters yön (CAD -> Tarama): CAD içinde kesilmemiş fazladan dolu blok/köşe varsa bunu yakalar!
+        agac_tarama = cKDTree(hizali_tarama)
+        d_caddan_taramaya, _ = agac_tarama.query(cad_mm)
 
-        # En çok sapan %5 noktanın ağırlık merkezi (hangi bölgede fark olduğunu söyler)
-        esik_ust = float(np.percentile(mesafeler, 95))
-        sapan = hizali_tarama[mesafeler >= esik_ust]
-        if len(sapan) > 0:
-            sx, sy, sz = sapan.mean(axis=0)
-            yatay = "sol" if sx < -5 else ("sağ" if sx > 5 else "orta")
-            dikey = "üst" if sz > float(hizali_tarama[:, 2].max()) * 0.55 else "alt/iç"
-            bolge = f"{yatay}-{dikey} bölge (X≈{sx:+.1f}, Y≈{sy:+.1f}, Z≈{sz:.1f} mm)"
+        tum_fark = np.concatenate([d_taramadan_cada, d_caddan_taramaya])
+        ortalama = round(float(tum_fark.mean()), 2)
+        yuzde90 = round(float(np.percentile(tum_fark, 90)), 2)
+        en_buyuk = round(float(np.percentile(tum_fark, 98)), 2)
+
+        # 6 Bölgesel Sapma Haritası (0..boy, 0..en mm cetvel koordinatlarında)
+        x_min_t, x_max_t = float(hizali_tarama[:, 0].min()), float(hizali_tarama[:, 0].max())
+        y_min_t, y_max_t = float(hizali_tarama[:, 1].min()), float(hizali_tarama[:, 1].max())
+        boy_mm = max(x_max_t - x_min_t, 1.0)
+        en_mm = max(y_max_t - y_min_t, 1.0)
+        tx_0 = hizali_tarama[:, 0] - x_min_t
+        ty_0 = hizali_tarama[:, 1] - y_min_t
+        cx_0 = cad_mm[:, 0] - float(cad_mm[:, 0].min())
+        cy_0 = cad_mm[:, 1] - float(cad_mm[:, 1].min())
+
+        bolgeler_raporu = []
+        x_dilimler = [("Sol", 0.0, boy_mm / 3.0), ("Orta", boy_mm / 3.0, 2.0 * boy_mm / 3.0), ("Sağ", 2.0 * boy_mm / 3.0, boy_mm + 1.0)]
+        y_dilimler = [("Alt (Y küçük)", 0.0, en_mm / 2.0), ("Üst (Y büyük)", en_mm / 2.0, en_mm + 1.0)]
+        for y_ad, y1, y2 in y_dilimler:
+            for x_ad, x1, x2 in x_dilimler:
+                mt = (tx_0 >= x1) & (tx_0 < x2) & (ty_0 >= y1) & (ty_0 < y2)
+                mc = (cx_0 >= x1) & (cx_0 < x2) & (cy_0 >= y1) & (cy_0 < y2)
+                eksik_ort = round(float(d_taramadan_cada[mt].mean()), 2) if int(mt.sum()) > 25 else 0.0
+                fazla_ort = round(float(d_caddan_taramaya[mc].mean()), 2) if int(mc.sum()) > 25 else 0.0
+                bolge_fark = round(max(eksik_ort, fazla_ort), 2)
+                if bolge_fark >= 1.5:
+                    tur = "CAD'de fazladan kesilmemiş kütle var" if fazla_ort > eksik_ort + 0.4 else "Taramadaki çıkıntı/detay CAD'de eksik veya kayık"
+                    bolgeler_raporu.append({
+                        "bolge": f"{x_ad} - {y_ad} (X:{int(x1)}..{int(min(x2, boy_mm))} mm, Y:{int(y1)}..{int(min(y2, en_mm))} mm)",
+                        "sapma_mm": bolge_fark,
+                        "eksik_mm": eksik_ort,
+                        "fazla_mm": fazla_ort,
+                        "teshis": tur,
+                    })
+        bolgeler_raporu.sort(key=lambda r: r["sapma_mm"], reverse=True)
+
+        if bolgeler_raporu:
+            ust = bolgeler_raporu[0]
+            bolge = f"{ust['bolge']} — {ust['teshis']}"
         else:
-            bolge = "Belirgin fark bölgesi yok"
+            bolge = "Tüm bölgelerde yüksek uyum (belirgin fark yok)"
 
         return {
             "ortalama_mm": ortalama,
+            "eksik_yuzey_mm": round(float(d_taramadan_cada.mean()), 2),
+            "fazla_kutle_mm": round(float(d_caddan_taramaya.mean()), 2),
             "yuzde90_mm": yuzde90,
             "en_buyuk_mm": en_buyuk,
             "en_cok_sapan_bolge": bolge,
-            "ornek_nokta": int(len(mesafeler)),
+            "bolgesel_sapmalar": bolgeler_raporu[:4],
+            "ornek_nokta": int(len(tum_fark)),
         }
     except Exception:
         return None

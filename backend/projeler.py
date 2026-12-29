@@ -229,6 +229,7 @@ class ProjeDeposu:
             "tarama_var": tarama_var,
             "cad_var": cad_var,
             "olcek_durumu": olcek.get("durum") if olcek else None,
+            "olcek_katsayisi": olcek.get("olcek_katsayisi") if olcek else None,
             "durum": durum,
             "durum_metni": metin,
             "son_tarama": son,

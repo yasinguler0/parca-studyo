@@ -33,6 +33,8 @@ export class OlcekAdimi {
       girdiMm: $("girdi-gercek-mm"),
       girdiAciklama: $("girdi-aciklama"),
       btnKaydet: $("btn-olcek-kaydet"),
+      btnOnOlcekOnayla: $("btn-on-olcek-onayla"),
+      btnOlcumeIlerle: $("btn-olcume-ilerle"),
       btnSifirla: $("btn-olcek-sifirla"),
       girdiKare: $("girdi-kare-mm"),
       btnKareli: $("btn-kareli-hesapla"),
@@ -218,6 +220,10 @@ export class OlcekAdimi {
 
     this.el.girdiMm.addEventListener("input", () => this._arayuzuGuncelle());
     this.el.btnKaydet.addEventListener("click", () => this._olcekKaydet());
+    this.el.btnOnOlcekOnayla.addEventListener("click", () => this._onOlcegiOnayla());
+    this.el.btnOlcumeIlerle.addEventListener("click", () => {
+      if (this.durum.projeId) location.hash = `#/proje/${this.durum.projeId}/olcum`;
+    });
     this.el.btnSifirla.addEventListener("click", () => this._olcekSifirla());
     this.el.btnKareli.addEventListener("click", () => this._kareliHesapla());
 
@@ -270,7 +276,6 @@ export class OlcekAdimi {
     this.durum.aktifHedef = null;
     this.durum.cetvelBaslangic = null;
     this.el.bolum.hidden = true;
-    this.el.ustRozet.hidden = true;
     if (this.animasyonId) {
       cancelAnimationFrame(this.animasyonId);
       this.animasyonId = null;
@@ -531,18 +536,24 @@ export class OlcekAdimi {
       this.el.ustMetin.textContent = `Ölçüldü • 1 br = ${this.durum.olcekKatsayisi.toFixed(2)} mm`;
       this.el.abRozet.className = "rozet rozet-olculdu";
       this.el.abRozet.textContent = "Ölçüldü";
+      this.el.btnOnOlcekOnayla.hidden = true;
+      this.el.btnOlcumeIlerle.hidden = false;
       this.el.btnSifirla.hidden = false;
     } else if (this.durum.olcekKatsayisi && this.durum.olcekDurumu === "tahmin") {
-      this.el.ustRozet.className = "rozet rozet-tahmin";
-      this.el.ustMetin.textContent = `Ön Ölçek (Tahmin) • 1 br ≈ ${this.durum.olcekKatsayisi.toFixed(2)} mm`;
-      this.el.abRozet.className = "rozet rozet-tahmin";
-      this.el.abRozet.textContent = "Tahmin (Doğrulayın)";
+      this.el.ustRozet.className = "rozet rozet-deneme";
+      this.el.ustMetin.textContent = `Ön Ölçek (Onay Bekliyor) • 1 br ≈ ${this.durum.olcekKatsayisi.toFixed(2)} mm`;
+      this.el.abRozet.className = "rozet rozet-deneme";
+      this.el.abRozet.textContent = "Onay Bekliyor";
+      this.el.btnOnOlcekOnayla.hidden = false;
+      this.el.btnOlcumeIlerle.hidden = true;
       this.el.btnSifirla.hidden = false;
     } else {
       this.el.ustRozet.className = "rozet rozet-tahmin";
-      this.el.ustMetin.textContent = "Ölçeklenmedi (Ham birim)";
+      this.el.ustMetin.textContent = "Ölçeklenmedi";
       this.el.abRozet.className = "rozet rozet-tahmin";
       this.el.abRozet.textContent = "Ölçü bekleniyor";
+      this.el.btnOnOlcekOnayla.hidden = true;
+      this.el.btnOlcumeIlerle.hidden = true;
       this.el.btnSifirla.hidden = true;
     }
 
@@ -696,10 +707,24 @@ export class OlcekAdimi {
       });
       this._sunucuVerisiniUygula(veri);
       await this.uyg.projeyiYenile();
-      bildirimYaz(this.el.bildirim, `Kesin ölçek kaydedildi: A ↔ B = ${mm.toFixed(2)} mm.`, "basari");
+      bildirimYaz(this.el.bildirim, `Kesin ölçek kaydedildi (A ↔ B = ${mm.toFixed(2)} mm). Şimdi “4. AI Analiz ve Ölçüme Geç →” düğmesiyle devam edebilirsiniz.`, "basari");
     } catch (err) {
       bildirimYaz(this.el.bildirim, err.message, "hata");
       this._arayuzuGuncelle();
+    }
+  }
+
+  async _onOlcegiOnayla() {
+    this.el.btnOnOlcekOnayla.disabled = true;
+    try {
+      const veri = await istek(`/api/projeler/${this.durum.projeId}/olcek/onayla`, { method: "POST" });
+      this._sunucuVerisiniUygula(veri);
+      await this.uyg.projeyiYenile();
+      bildirimYaz(this.el.bildirim, "Ön ölçek onaylandı! Şimdi “4. AI Analiz ve Ölçüme Geç →” düğmesiyle devam edebilirsiniz.", "basari");
+    } catch (err) {
+      bildirimYaz(this.el.bildirim, err.message, "hata");
+    } finally {
+      this.el.btnOnOlcekOnayla.disabled = false;
     }
   }
 

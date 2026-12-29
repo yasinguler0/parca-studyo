@@ -155,7 +155,7 @@
               <span id="tarama-sonuc-rozet" class="rozet rozet-notr">-</span>
             </div>
             <div id="tarama-sonuc-icerik"></div>
-            <button id="btn-olcege-gec" type="button" class="dugme dugme-ana" hidden>CAD ve Ölçüm Adımına Geç →</button>
+            <button id="btn-olcege-gec" type="button" class="dugme dugme-ana" hidden>3. Ölçek Adımına Geç →</button>
           </div>
         </div>
       </div>
@@ -242,6 +242,12 @@
             <input id="girdi-aciklama" type="text" class="metin-girdi" placeholder="Parça toplam dış uzunluğu" />
           </div>
           <button type="button" id="btn-olcek-kaydet" class="dugme dugme-ana" disabled>Kesin Ölçü Olarak Kaydet</button>
+          <button type="button" id="btn-on-olcek-onayla" class="dugme dugme-secili" hidden>
+            ✓ Kareli Altlık Ölçeğini Onayla
+          </button>
+          <button type="button" id="btn-olcume-ilerle" class="dugme dugme-ana" hidden>
+            4. AI Analiz ve Ölçüme Geç →
+          </button>
           <button type="button" id="btn-olcek-sifirla" class="dugme dugme-kucuk" hidden>Kayıtlı Ölçeği Sıfırla</button>
         </section>
 
@@ -333,12 +339,14 @@
       </main>
 
       <aside class="sag-panel">
-        <!-- Adım adım ölçüm rehberi -->
+        <!-- Adım adım kumpas animasyonlu ölçüm rehberi -->
         <section id="siradaki-olcu-karti" class="panel-kart siradaki-kart" hidden>
           <div class="kart-baslik">
             <h2>Sıradaki Ölçü</h2>
             <span id="olcu-ilerleme-rozet" class="rozet rozet-tahmin">-</span>
           </div>
+          <div id="olcum-plani-kutusu" class="olcum-plani-kutusu" hidden></div>
+          <div id="denetim-rapor-kutusu" class="bildirim-kutusu" hidden></div>
           <div id="siradaki-olcu-icerik"></div>
         </section>
 

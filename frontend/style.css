@@ -30,8 +30,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 var(--bosluk-5);
-  gap: var(--bosluk-4);
+  padding: 0 var(--bosluk-4);
+  gap: var(--bosluk-3);
+  overflow: hidden;
 }
 
 .marka-grubu {
@@ -90,8 +91,16 @@ body {
 .ust-sag-grup {
   display: flex;
   align-items: center;
-  gap: var(--bosluk-3);
+  gap: var(--bosluk-2);
   flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.ekmek-proje {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Durum Rozetleri (Madde 6: kırmızı = tahmin/ölçülmedi, yeşil = ölçüldü, sarı = denenecek) */
@@ -1380,4 +1389,78 @@ a.adim-oge:not(.pasif):hover {
   object-fit: cover;
   border-radius: var(--ose-kucuk);
   border: 1px solid var(--renk-kenarlik);
+}
+
+/* --- Canlı Dijital Kumpas Animasyonu ve Ölçüm Planı --- */
+.olcum-plani-kutusu {
+  background: rgba(15, 18, 23, 0.55);
+  border: 1px solid var(--renk-kenarlik);
+  border-radius: var(--ose-kucuk);
+  padding: 8px 10px;
+  font-size: 11.5px;
+  color: var(--renk-yazi-ikincil);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.olcum-bolge-etiketler {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.olcum-bolge-etiket {
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--renk-zemin-kart);
+  border: 1px solid var(--renk-kenarlik);
+  color: var(--renk-yazi-ikincil);
+}
+
+.olcum-bolge-etiket.aktif-bolge {
+  border-color: var(--renk-vurgu);
+  color: var(--renk-vurgu);
+  background: var(--renk-vurgu-yumusak);
+  font-weight: 600;
+}
+
+.kumpas-sahne {
+  background: #101318;
+  border: 1px solid var(--renk-kenarlik);
+  border-radius: var(--ose-orta);
+  padding: 8px 8px 6px;
+  margin: 4px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kumpas-kip-satiri {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--renk-vurgu);
+  font-weight: 600;
+}
+
+.kumpas-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.kumpas-kizak {
+  transition: transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes kumpasNabiz {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
+}
+
+.kumpas-ok-nabiz {
+  animation: kumpasNabiz 1.4s ease-in-out infinite;
 }

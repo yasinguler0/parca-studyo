@@ -30,6 +30,7 @@ from backend.ai_servis import (
     ai_durum,
     gemini_ile_analiz_et,
     gemini_katman_revize,
+    gemini_olculeri_denetle,
     taslak_katmanlara_gecir,
 )
 from backend.ayarlar import (
@@ -514,6 +515,20 @@ def kareli_kagit_olcekle(pid: str, istek: KareliAltlikIstegi) -> dict:
     return model_bilgisi(pid)
 
 
+@app.post("/api/projeler/{pid}/olcek/onayla")
+def olcek_onayla(pid: str) -> dict:
+    """Kullanıcı kareli altlık ön ölçeğini inceleyip onayladığında ölçek adımını tamamlanmış ('olculdu') işaretler."""
+    klasor = tarama_klasoru_gerekli(pid)
+    olcek = json_oku(klasor / "olcek.json", None)
+    if not olcek or not olcek.get("olcek_katsayisi"):
+        raise HTTPException(status_code=400, detail="Onaylanacak bir ön ölçek bulunamadı. Önce A-B ölçüsü girin veya kareli altlıktan hesaplayın.")
+    olcek["durum"] = "olculdu"
+    olcek["guncellenme_zamani"] = simdi_iso()
+    json_yaz(klasor / "olcek.json", olcek)
+    depo.dokun(pid)
+    return model_bilgisi(pid)
+
+
 @app.delete("/api/projeler/{pid}/olcek")
 def olcek_sifirla(pid: str) -> dict:
     klasor = tarama_klasoru_gerekli(pid)
@@ -706,28 +721,12 @@ def cad_ai_analiz_baslat(pid: str, istek: AiAnalizIstegi) -> dict:
     p = proje_yolu(pid)
     tarama_dir = tarama_klasoru_gerekli(pid)
     olcek = json_oku(tarama_dir / "olcek.json", None)
-    # Henüz ölçek yoksa ve kareli kâğıt varsa sessizce 5 mm ön ölçek dene
-    if not olcek:
-        try:
-            bulgu = kareli_kagit_olcegi_bul(tarama_dir, kare_mm=5.0)
-            analiz = taramayi_analiz_et_ve_temizle(tarama_dir)
-            onerilen = analiz["onerilen_ab"]
-            katsayi = bulgu["olcek_katsayisi"]
-            olcek = {
-                "nokta_a": onerilen["nokta_a"],
-                "nokta_b": onerilen["nokta_b"],
-                "ham_mesafe": onerilen["ham_mesafe"],
-                "gercek_mesafe_mm": round(onerilen["ham_mesafe"] * katsayi, 2),
-                "olcek_katsayisi": katsayi,
-                "aciklama": "Kareli altlık (5 mm kare) otomatik ön tahmini",
-                "durum": "tahmin",
-                "kaynak": "kareli_kagit",
-                "guncellenme_zamani": simdi_iso(),
-            }
-            json_yaz(tarama_dir / "olcek.json", olcek)
-        except Exception:
-            olcek = None
-    katsayi = olcek.get("olcek_katsayisi") if olcek else None
+    if not olcek or olcek.get("durum") != "olculdu" or not olcek.get("olcek_katsayisi"):
+        raise HTTPException(
+            status_code=400,
+            detail="AI analizine ve ölçüme geçmeden önce 3. Ölçek adımında referans ölçeği kaydedip onaylamanız gerekir.",
+        )
+    katsayi = olcek.get("olcek_katsayisi")
     try:
         taslak = gemini_ile_analiz_et(
             p, tarama_dir, katsayi, ek_not=istek.ek_not, ekipmanlar=ekipmanlari_oku()
@@ -741,6 +740,31 @@ def cad_ai_analiz_baslat(pid: str, istek: AiAnalizIstegi) -> dict:
     json_yaz(p / "cad" / "taslak.json", taslak)
     depo.dokun(pid)
     return _cad_taslak_yaniti(pid, taslak)
+
+
+@app.post("/api/projeler/{pid}/cad/denetle")
+def cad_olculeri_denetle(pid: str) -> dict:
+    p = proje_yolu(pid)
+    tarama_dir = tarama_klasoru_gerekli(pid)
+    taslak_yolu = p / "cad" / "taslak.json"
+    taslak = json_oku(taslak_yolu, None)
+    if not taslak:
+        raise HTTPException(status_code=404, detail="Önce AI taslak modeli oluşturun.")
+    olcek = json_oku(tarama_dir / "olcek.json", None)
+    katsayi = olcek.get("olcek_katsayisi") if olcek else None
+    try:
+        yeni_taslak = gemini_olculeri_denetle(
+            p, tarama_dir, taslak, katsayi, ekipmanlar=ekipmanlari_oku()
+        )
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Ölçü ve belirsizlik denetiminde hata oluştu: {e}")
+
+    _gecmise_yedekle(p)
+    json_yaz(taslak_yolu, yeni_taslak)
+    depo.dokun(pid)
+    return _cad_taslak_yaniti(pid, yeni_taslak)
 
 
 @app.post("/api/projeler/{pid}/cad/revize")

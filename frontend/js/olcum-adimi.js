@@ -113,6 +113,8 @@ export class OlcumAdimi {
       btnCadTel: $("btn-cad-tel"),
       siradakiKart: $("siradaki-olcu-karti"),
       olcuIlerlemeRozet: $("olcu-ilerleme-rozet"),
+      olcumPlaniKutusu: $("olcum-plani-kutusu"),
+      denetimRaporKutusu: $("denetim-rapor-kutusu"),
       siradakiIcerik: $("siradaki-olcu-icerik"),
       katmanKarti: $("katman-karti"),
       hedefKatmanNotu: $("hedef-katman-notu"),
@@ -145,6 +147,8 @@ export class OlcumAdimi {
     this.hedefKatmanId = null;
     this.cadTelModu = false;
     this.cadMesh = null;
+    this.hedefHalkaGrubu = null;
+    this.denetimdeMi = false;
     this.sahnelerKuruldu = false;
     this.animId = null;
 
@@ -164,6 +168,12 @@ export class OlcumAdimi {
       if (k) this.siradakiKaydet(k.dataset.siradakiKaydet, "olculdu");
       const d = e.target.closest("[data-siradaki-deneme]");
       if (d) this.siradakiKaydet(d.dataset.siradakiDeneme, "deneme");
+      if (e.target.closest("[data-denetim-baslat]")) this.denetimBaslat();
+    });
+    this.el.siradakiIcerik.addEventListener("input", (e) => {
+      if (e.target.id === "girdi-siradaki-mm") {
+        this._kumpasCanliGuncelle(parseFloat(e.target.value));
+      }
     });
 
     this.el.katmanListesi.addEventListener("click", (e) => {
@@ -217,6 +227,11 @@ export class OlcumAdimi {
     const adim = () => {
       if (!this.acik) return;
       this.animId = requestAnimationFrame(adim);
+      if (this.hedefHalkaGrubu && this.hedefHalkaGrubu.visible) {
+        const nabiz = 1.0 + 0.16 * Math.sin(performance.now() * 0.0055);
+        this.hedefHalkaGrubu.scale.setScalar(nabiz);
+        this.hedefHalkaGrubu.rotation.y += 0.025;
+      }
       this.solSahne.ciz();
       this.sagSahne.ciz();
     };
@@ -300,7 +315,167 @@ export class OlcumAdimi {
     });
     this.cadMesh = new THREE.Mesh(geo, mat);
     this.sagSahne.yerlestir(this.cadMesh);
+    this.hedefHalkaGrubu = null;
     this.el.sagBos.hidden = true;
+  }
+
+  _hedefIsaretciGuncelle(param) {
+    if (!this.sagSahne?.sahne) return;
+    if (this.hedefHalkaGrubu) {
+      this.sagSahne.sahne.remove(this.hedefHalkaGrubu);
+      this.hedefHalkaGrubu = null;
+    }
+    if (!param || !this.cadMesh || !Array.isArray(param.hedef_konum_mm) || param.hedef_konum_mm.length !== 3) {
+      return;
+    }
+    const [hx, hy, hz] = param.hedef_konum_mm.map(Number);
+    if (![hx, hy, hz].every(Number.isFinite)) return;
+
+    const kutu = new THREE.Box3().setFromObject(this.cadMesh);
+    const boy = new THREE.Vector3();
+    kutu.getSize(boy);
+    const r = Math.max(2.2, Math.min(boy.x, boy.y, boy.z) * 0.14);
+
+    const grup = new THREE.Group();
+    const kure = new THREE.Mesh(
+      new THREE.SphereGeometry(r * 0.36, 16, 16),
+      new THREE.MeshBasicMaterial({ color: 0xf97316, depthTest: false, transparent: true, opacity: 0.92 })
+    );
+    const halka = new THREE.Mesh(
+      new THREE.TorusGeometry(r, r * 0.12, 12, 32),
+      new THREE.MeshBasicMaterial({ color: 0xfdba74, depthTest: false, transparent: true, opacity: 0.85 })
+    );
+    halka.rotation.x = Math.PI / 2;
+    kure.renderOrder = 20;
+    halka.renderOrder = 20;
+    grup.add(kure);
+    grup.add(halka);
+    // build123d (x, y, z) -> rotateX(-PI/2) sonrası Three.js (x, z, -y)
+    grup.position.set(hx, hz, -hy);
+    this.sagSahne.sahne.add(grup);
+    this.hedefHalkaGrubu = grup;
+  }
+
+  _olcumTipiTahminEt(p) {
+    if (p.olcum_tipi && ["dis_cene", "ic_cene", "derinlik_cubugu"].includes(p.olcum_tipi)) {
+      return p.olcum_tipi;
+    }
+    const s = `${p.id || ""} ${p.ad || ""} ${p.aciklama || ""}`.toLowerCase();
+    if (s.includes("derinlik") || s.includes("çıkıntı") || s.includes("cikinti") || s.includes("basamak")) {
+      return "derinlik_cubugu";
+    }
+    if (s.includes("yarık") || s.includes("yarik") || s.includes("iç") || s.includes("delik") || s.includes("yuva") || s.includes("arası")) {
+      return "ic_cene";
+    }
+    return "dis_cene";
+  }
+
+  _kumpasAciklikPx(mm) {
+    const maks = Math.max(100, ...(this.taslak?.parametreler || []).map((x) => Number(x.deger_mm) || 0));
+    const oran = Math.max(0.08, Math.min(1.0, (Number(mm) || 10) / maks));
+    return Math.round(14 + oran * 108);
+  }
+
+  _kumpasAnimasyonuHtml(kip, mm) {
+    const deger = Number.isFinite(mm) && mm > 0 ? mm : 10.0;
+    const dx = this._kumpasAciklikPx(deger);
+    const kipBaslik =
+      kip === "ic_cene"
+        ? "İç Çene Ölçümü (Boşluk / İç Çap)"
+        : kip === "derinlik_cubugu"
+        ? "Derinlik Çubuğu Ölçümü (Derinlik / Çıkıntı)"
+        : "Dış Çene Ölçümü (Dış Boy / Çap / Kalınlık)";
+
+    // Ölçülen parçanın şematik çizimi (kipe göre çeneler arasında veya derinlik çubuğunda)
+    let parcaCizim = "";
+    if (kip === "dis_cene") {
+      const pw = Math.max(10, dx);
+      parcaCizim = `
+        <rect id="kumpas-parca-sekil" x="44" y="84" width="${pw}" height="24" rx="4"
+          fill="rgba(249,115,22,0.24)" stroke="#f97316" stroke-width="1.6" />
+        <g id="kumpas-ok-grup" class="kumpas-ok-nabiz" stroke="#fdba74" stroke-width="1.5">
+          <line x1="29" y1="96" x2="41" y2="96" />
+          <polyline points="37,92 42,96 37,100" fill="none" />
+        </g>`;
+    } else if (kip === "ic_cene") {
+      const bosluk = Math.max(12, dx);
+      parcaCizim = `
+        <path id="kumpas-parca-sekil"
+          d="M 28,6 L 28,32 L 44,32 L 44,14 L ${44 + bosluk},14 L ${44 + bosluk},32 L ${60 + bosluk},32 L ${60 + bosluk},6 Z"
+          fill="rgba(56,189,248,0.18)" stroke="#38bdf8" stroke-width="1.5" />
+        <g class="kumpas-ok-nabiz" stroke="#38bdf8" stroke-width="1.4">
+          <line x1="47" y1="22" x2="${Math.max(50, 41 + bosluk)}" y2="22" />
+        </g>`;
+    } else {
+      const derin = Math.max(14, Math.round(dx * 0.52));
+      parcaCizim = `
+        <line id="kumpas-derinlik-cubuk" x1="262" y1="53" x2="${262 + derin}" y2="53"
+          stroke="#f97316" stroke-width="3.2" stroke-linecap="round" />
+        <path d="M 262,36 L 262,72 L ${262 + derin + 12},72 L ${262 + derin + 12},60 L ${262 + derin},60 L ${262 + derin},46 L ${262 + derin + 12},46 L ${262 + derin + 12},36 Z"
+          fill="none" stroke="#f97316" stroke-width="1.4" stroke-dasharray="3,2" class="kumpas-ok-nabiz" />`;
+    }
+
+    const cetvelCizgileri = Array.from({ length: 21 }, (_, i) => {
+      const x = 48 + i * 10;
+      const uzun = i % 5 === 0;
+      return `<line x1="${x}" y1="45" x2="${x}" y2="${uzun ? 54 : 50}" stroke="#64748b" stroke-width="${uzun ? 1.2 : 0.8}" />`;
+    }).join("");
+
+    return `
+      <div class="kumpas-sahne">
+        <div class="kumpas-kip-satiri">
+          <span>${kipBaslik}</span>
+          <span style="color:var(--renk-yazi-soluk);font-weight:400">Canlı Kumpas Rehberi</span>
+        </div>
+        <svg class="kumpas-svg" viewBox="0 0 336 118" aria-label="Dijital kumpas animasyonu">
+          ${parcaCizim}
+          <!-- Sabit ana gövde cetveli ve sabit sol çeneler -->
+          <path d="M 34,44 L 264,44 L 264,62 L 44,62 L 44,112 L 34,104 L 34,62 Z"
+            fill="#334155" stroke="#64748b" stroke-width="1.2" />
+          <path d="M 38,44 L 38,14 L 44,20 L 44,44 Z"
+            fill="#475569" stroke="#94a3b8" stroke-width="1.1" />
+          ${cetvelCizgileri}
+
+          <!-- Hareketli dijital kızak ve sağ çeneler -->
+          <g id="kumpas-kizak-grup" class="kumpas-kizak" data-kip="${kip}" style="transform: translateX(${dx}px)">
+            <!-- Sağ üst iç çene -->
+            <path d="M 44,44 L 44,20 L 50,14 L 50,44 Z"
+              fill="${kip === "ic_cene" ? "#38bdf8" : "#64748b"}" stroke="#cbd5e1" stroke-width="1.1" />
+            <!-- Sağ alt dış çene -->
+            <path d="M 44,62 L 55,62 L 55,104 L 44,112 Z"
+              fill="${kip === "dis_cene" ? "#f97316" : "#475569"}" stroke="#cbd5e1" stroke-width="1.1" />
+            <!-- Dijital ekran gövdesi -->
+            <rect x="44" y="38" width="76" height="30" rx="4" fill="#1e293b" stroke="#f97316" stroke-width="1.4" />
+            <rect x="49" y="43" width="66" height="19" rx="2" fill="#0b1320" stroke="#334155" stroke-width="0.9" />
+            <text id="kumpas-lcd-metin" x="111" y="57" text-anchor="end"
+              fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12.5" font-weight="700">
+              ${deger.toFixed(2)}
+            </text>
+            <!-- Sabitleme vidası -->
+            <rect x="76" y="33" width="8" height="5" rx="1" fill="#94a3b8" />
+          </g>
+        </svg>
+      </div>`;
+  }
+
+  _kumpasCanliGuncelle(mm) {
+    const kizak = $("kumpas-kizak-grup");
+    const lcd = $("kumpas-lcd-metin");
+    if (!kizak || !lcd || !Number.isFinite(mm) || mm <= 0) return;
+    const dx = this._kumpasAciklikPx(mm);
+    kizak.style.transform = `translateX(${dx}px)`;
+    lcd.textContent = mm.toFixed(2);
+    const kip = kizak.dataset.kip;
+    const sekil = $("kumpas-parca-sekil");
+    if (kip === "dis_cene" && sekil) {
+      sekil.setAttribute("width", String(Math.max(10, dx)));
+    } else if (kip === "ic_cene" && sekil) {
+      const b = Math.max(12, dx);
+      sekil.setAttribute(
+        "d",
+        `M 28,6 L 28,32 L 44,32 L 44,14 L ${44 + b},14 L ${44 + b},32 L ${60 + b},32 L ${60 + b},6 Z`
+      );
+    }
   }
 
   _hedefKatmanSec(id) {
@@ -337,6 +512,9 @@ export class OlcumAdimi {
   _siradakiOlcuyuCiz(params) {
     if (!params.length) {
       this.el.siradakiKart.hidden = true;
+      this.el.olcumPlaniKutusu.hidden = true;
+      this.el.denetimRaporKutusu.hidden = true;
+      this._hedefIsaretciGuncelle(null);
       return;
     }
     this.el.siradakiKart.hidden = false;
@@ -344,27 +522,81 @@ export class OlcumAdimi {
     const deneme = params.filter((p) => p.durum === "deneme").length;
     const bekleyen = params.find((p) => p.durum === "tahmin");
 
+    // 1) İlk Ölçüm Planı Özeti ve Bölge Dağılımı
+    const planOzeti = this.taslak?.olcum_plani_ozeti;
+    const bolgeSayaclari = new Map();
+    for (const prm of params) {
+      const bAd = prm.bolge || "Genel";
+      const m = bolgeSayaclari.get(bAd) || { tamam: 0, toplam: 0 };
+      m.toplam += 1;
+      if (prm.durum === "olculdu" || prm.durum === "deneme") m.tamam += 1;
+      bolgeSayaclari.set(bAd, m);
+    }
+    const aktifBolge = bekleyen?.bolge || "";
+    const bolgeEtiketHtml = Array.from(bolgeSayaclari.entries())
+      .map(
+        ([ad, s]) =>
+          `<span class="olcum-bolge-etiket ${ad === aktifBolge ? "aktif-bolge" : ""}">${kacis(ad)} (${s.tamam}/${s.toplam})</span>`
+      )
+      .join("");
+    this.el.olcumPlaniKutusu.hidden = false;
+    this.el.olcumPlaniKutusu.innerHTML = `
+      <div><strong>Ölçüm Planı:</strong> ${kacis(planOzeti || `${bolgeSayaclari.size} bölgeden toplam ${params.length} kritik ölçü planlandı.`)}</div>
+      <div class="olcum-bolge-etiketler">${bolgeEtiketHtml}</div>`;
+
+    // 2) Son Belirsizlik / Tahmin Denetim Raporu (varsa göster)
+    const sd = this.taslak?.son_denetim;
+    if (sd) {
+      this.el.denetimRaporKutusu.hidden = false;
+      const yeniOlcuVar = sd.durum === "ek_olcu_gerekli" && sd.eklenen_olcu_sayisi > 0;
+      this.el.denetimRaporKutusu.className = `bildirim-kutusu ${yeniOlcuVar ? "bildirim-uyari" : "bildirim-basari"}`;
+      const bolgeNot = sd.supheli_bolgeler?.length ? `<div style="margin-top:4px"><strong>İncelenen bölgeler:</strong> ${kacis(sd.supheli_bolgeler.join(", "))}</div>` : "";
+      this.el.denetimRaporKutusu.innerHTML = `<div><strong>Denetim Turu ${sd.tur}:</strong> ${kacis(sd.ozet)}</div>${bolgeNot}`;
+    } else {
+      this.el.denetimRaporKutusu.hidden = true;
+    }
+
     if (!bekleyen) {
+      this._hedefIsaretciGuncelle(null);
       this.el.olcuIlerlemeRozet.className = "rozet rozet-olculdu";
       this.el.olcuIlerlemeRozet.textContent = `${olculen}/${params.length} Tamam`;
+      const denetlendiMi = Boolean(sd && sd.durum === "tamamlandi");
       this.el.siradakiIcerik.innerHTML = `
-        <div class="bildirim-kutusu bildirim-basari">
-          Kırmızı (tahmin) ölçü kalmadı. ${olculen} ölçü kesinleşti${deneme ? `, ${deneme} ölçü baskıyla denenecek` : ""}.
+        <div class="bildirim-kutusu ${denetlendiMi ? "bildirim-basari" : "bildirim-bilgi"}">
+          ${
+            this.denetimdeMi
+              ? "🔍 Tüm ölçüler alındı — sistem şimdi modeli taramayla bölgesel olarak karşılaştırıp tahmini kalan kısım var mı kontrol ediyor..."
+              : denetlendiMi
+              ? `Tüm ölçüler ve belirsizlik denetimi tamamlandı (${olculen} kesin ölçü${deneme ? `, ${deneme} baskıyla denenecek` : ""}).`
+              : `Mevcut ${params.length} ölçü tamamlandı. Modelde hâlâ varsayım veya tahmine dayalı kalan bölge olup olmadığını kontrol ettirebilirsiniz.`
+          }
+        </div>
+        <div class="nokta-secim-satiri iki-sutun" style="margin-top:8px">
+          <button type="button" class="dugme dugme-ana dugme-kucuk" data-denetim-baslat ${this.denetimdeMi ? "disabled" : ""}>
+            ${this.denetimdeMi ? "Gözden Geçiriliyor..." : "🔍 Tahmini Kalan Bölgeleri Denetle"}
+          </button>
+          <a class="dugme dugme-kucuk indir-baglanti" href="#/proje/${this.projeId}/disa-aktar">
+            5. Dışa Aktar →
+          </a>
         </div>`;
       return;
     }
 
+    this._hedefIsaretciGuncelle(bekleyen);
     const siraNo = olculen + deneme + 1;
+    const turEtiket = (bekleyen.tur || 1) > 1 ? `Tur ${bekleyen.tur} • ` : "";
     this.el.olcuIlerlemeRozet.className = "rozet rozet-tahmin";
-    this.el.olcuIlerlemeRozet.textContent = `Ölçü ${siraNo} / ${params.length}`;
+    this.el.olcuIlerlemeRozet.textContent = `${turEtiket}Ölçü ${siraNo} / ${params.length}`;
     const aletSecenekleri = (this.ekipmanlar.secili?.length ? this.ekipmanlar.secili : ["Dijital kumpas", "Cetvel"])
       .map((a) => `<option value="${kacis(a)}">${kacis(a)}</option>`)
       .join("");
+    const kip = this._olcumTipiTahminEt(bekleyen);
 
     this.el.siradakiIcerik.innerHTML = `
       <div class="siradaki-baslik">${kacis(bekleyen.ad)}</div>
       <p class="yardimci-yazi">${kacis(bekleyen.aciklama)}</p>
-      <p class="yardimci-yazi"><strong>Önerilen yöntem:</strong> ${kacis(bekleyen.olcum_yontemi)}</p>
+      ${this._kumpasAnimasyonuHtml(kip, Number(bekleyen.deger_mm))}
+      <p class="yardimci-yazi"><strong>Yöntem:</strong> ${kacis(bekleyen.olcum_yontemi)}</p>
       <div class="alan-grubu" style="margin-top:6px">
         <div class="girdi-satiri">
           <input id="girdi-siradaki-mm" type="number" step="0.05" min="0.05" value="${bekleyen.deger_mm}" />
@@ -456,16 +688,21 @@ export class OlcumAdimi {
       )
       .join("");
 
-    // CAD - Tarama sapma kartı
+    // CAD - Tarama sapma kartı (çift yönlü bölgesel analiz ile)
     const s = this.taslak.sapma;
     this.el.sapmaKarti.hidden = !s;
     if (s) {
-      const iyiMi = s.ortalama_mm <= 1.2;
+      const iyiMi = s.ortalama_mm <= 1.8;
       this.el.sapmaRozet.className = `rozet ${iyiMi ? "rozet-olculdu" : "rozet-tahmin"}`;
       this.el.sapmaRozet.textContent = `Ort. ${s.ortalama_mm} mm`;
+      const bolgeSatirlari = (s.bolgesel_sapmalar || [])
+        .slice(0, 3)
+        .map((b) => `<div style="margin-top:3px">• <strong>${kacis(b.bolge)}:</strong> ${b.sapma_mm} mm (${kacis(b.teshis)})</div>`)
+        .join("");
       this.el.sapmaIcerik.innerHTML = `
         <div>Ortalama yüzey farkı: <strong>${s.ortalama_mm} mm</strong> • En büyük (%98): <strong>${s.en_buyuk_mm} mm</strong></div>
-        <div style="margin-top:4px">En çok sapan bölge: <strong>${kacis(s.en_cok_sapan_bolge)}</strong></div>`;
+        <div style="margin-top:4px">En çok sapan bölge: <strong>${kacis(s.en_cok_sapan_bolge)}</strong></div>
+        ${bolgeSatirlari}`;
     }
 
     // Özet
@@ -693,6 +930,7 @@ export class OlcumAdimi {
   }
 
   async _parametreGonder(paramId, mm, durum, alet) {
+    const oncedenTahminVardi = (this.taslak?.parametreler || []).some((p) => p.durum === "tahmin");
     bildirimYaz(this.el.bildirim, "build123d modeli güncelleniyor...", "bilgi");
     try {
       const veri = await istek(`/api/projeler/${this.projeId}/cad/parametre/${encodeURIComponent(paramId)}`, {
@@ -700,8 +938,48 @@ export class OlcumAdimi {
         json: { deger_mm: mm, durum, alet },
       });
       await this._cadVerisiniCiz(veri);
-      bildirimYaz(this.el.bildirim, `Ölçü kaydedildi ve 3D CAD güncellendi (${mm} mm).`, "basari");
+      const kalanTahmin = (veri.taslak?.parametreler || []).filter((p) => p.durum === "tahmin").length;
+      if (oncedenTahminVardi && kalanTahmin === 0 && veri.ai?.hazir && (veri.taslak?.denetim_turu || 0) < 2) {
+        // Tüm mevcut ölçüler tamamlandı -> otomatik olarak tahmini kalan bölge denetimini başlat!
+        await this.denetimBaslat();
+      } else {
+        bildirimYaz(this.el.bildirim, `Ölçü kaydedildi ve 3D CAD güncellendi (${mm} mm).`, "basari");
+      }
     } catch (err) {
+      bildirimYaz(this.el.bildirim, err.message, "hata");
+    }
+  }
+
+  async denetimBaslat() {
+    if (this.denetimdeMi) return;
+    this.denetimdeMi = true;
+    if (this.taslak) this._siradakiOlcuyuCiz(this.taslak.parametreler || []);
+    bildirimYaz(
+      this.el.bildirim,
+      "Ölçüler gözden geçiriliyor: CAD modeli taramayla bölgesel karşılaştırılıp tahmini kalan kısımlar hesaplanıyor...",
+      "bilgi"
+    );
+    try {
+      const veri = await istek(`/api/projeler/${this.projeId}/cad/denetle`, { method: "POST" });
+      this.denetimdeMi = false;
+      await this._cadVerisiniCiz(veri);
+      const sd = veri.taslak?.son_denetim;
+      if (sd && sd.eklenen_olcu_sayisi > 0) {
+        bildirimYaz(
+          this.el.bildirim,
+          `Denetim sonucunda tahmine dayalı kalan bölgeler için ${sd.eklenen_olcu_sayisi} ek doğrulama ölçüsü eklendi.`,
+          "uyari"
+        );
+      } else {
+        bildirimYaz(
+          this.el.bildirim,
+          "Ölçü denetimi tamamlandı: kritik bölgelerde doğrulanmamış gizli tahmin kalmadı!",
+          "basari"
+        );
+      }
+    } catch (err) {
+      this.denetimdeMi = false;
+      if (this.taslak) this._siradakiOlcuyuCiz(this.taslak.parametreler || []);
       bildirimYaz(this.el.bildirim, err.message, "hata");
     }
   }
