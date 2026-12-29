@@ -1,35 +1,18 @@
-# Proje: Parça Tersine Mühendislik Uygulaması (Plan v3.1)
+# Parça Stüdyosu — Mimari ve Geliştirme Planı
 
 ## Amaç
-Küçük plastik (özellikle motosiklet) parçalarının fotoğraflarından 3D taslak çıkaran, AI desteğiyle
-parçanın yapısını **katmanlı (özellik bazlı)** CAD olarak kuran, kullanıcıya ölçüleri doğrudan CAD
-üzerinden adım adım soran ve önceki çalışan kısımları bozmadan bölgesel düzeltme yapabilen Mac uygulaması.
-Varsayılan yazıcı/malzeme: Qidi Q2 + ASA.
+Küçük fiziksel objelerin fotoğraflarından yerel 3B tarama çıkaran, yapay zekâ desteğiyle objenin yapısını **katmanlı (özellik bazlı)** parametrik CAD olarak kuran, adım adım ölçü aldıran ve 3B yazıcıda basılmadan önce tolerans telafisi ile STL/STEP çıktısı üreten macOS uygulaması.
 
-## İlkeler
-- Türkçe ve sade anlatım; teknik terimler ilk kullanıldığında açıklanır.
-- Her adımda NE yapıldığı ve NEDEN yapıldığı belirtilir.
-- Bir aşama çalışmadan ve onay alınmadan sonrakine geçilmez.
-- Emin olunmayan API ve kütüphane özellikleri resmî belgeden doğrulanır.
-- Sahte veri, sahte doğruluk değeri veya çalışmayan boş buton konulmaz.
-- Test edilmeyen özelliğe "çalışıyor" denmez.
+## Temel İlkeler
+- Yerel veri sahipliği: fotoğraflar, taramalar ve CAD dosyaları kullanıcının bilgisayarında saklanır.
+- Katmanlı CAD mimarisi: model sıralı özellik katmanlarından oluşur; kilitli katmanlar ve ölçülmüş parametreler sonraki revizyonlarda korunur.
+- Şeffaf ölçü durumu: tüm değerler **Tahmin (kırmızı)**, **Ölçüldü (yeşil)** veya **Baskıyla denenecek (sarı)** olarak takip edilir.
+- Ayrıştırılmış tolerans katmanı: gerçek ölçüler korunur; filament çekme ve geçme payları yalnızca dışa aktarma aşamasında uygulanır.
 
-## Ana akış
-Fotoğraf → 3D Tarama → **Doğrudan 4. CAD Taslak ve Adım Adım Ölçüm** *(3. Ölçek & Cetvel isteğe bağlı
-yan araç olarak her zaman açıktır; kareli altlık varsa ön ölçek otomatik alınır)* → **Katmanlı Bozmadan
-Düzeltme** → AI desteğiyle basılabilir deneme modeline dönüştürme.
-- **Katmanlı CAD Kuralı:** Model tek blok kod değil, sıralı özellik katmanlarından (`1. Ana Gövde`,
-  `2. Delikler`, `3. Rulman Basamakları`...) oluşur. Bir bölgeyi düzeltmek veya yeni özellik eklemek
-  istendiğinde önceki kilitli katmanların tek bir satırına bile dokunulmaz; bir yeri düzeltirken diğer yer bozulmaz.
-- **Ölçü Durumu:** Tüm değerler başlangıçta **Tahmin (kırmızı)**; ölçüldükçe **Ölçüldü (yeşil)**;
-  ölçülemeyenler **Baskıyla denenecek (sarı)**.
-
-## Aşamalar
-1. **Tamamlandı:** Yerel Apple Object Capture tarama motoru (`scanner/`), 47 gerçek fotoğrafla doğrulama.
-2. **Tamamlandı:** 3D görüntüleyici, otomatik zemin temizleme, otomatik A ↔ B, 5 mm kareli altlıktan ön ölçek.
-3. **Tamamlandı:** Proje klasörleri, ana ekran, fotoğraf yükleme, arayüzden tarama, 3D Cetvel.
-4. **Tamamlandı:** Gemini API + bağımsız parametreli `build123d` taslak üretimi ve yan yana 3D görünüm.
-5. **Tamamlandı:** Katmanlı (bozmadan) AI CAD revizyonu, CAD–tarama fark kontrolü (`scipy` KD-Tree),
-   doğrudan CAD üzerinden adım adım ölçü sorma döngüsü, parça açıklaması AI bağlamı ve "Ekipmanlarım" listesi.
-6. **Tamamlandı:** Baskıya hazırlama ve dışa aktarma — Qidi Q2/ASA tolerans ve çekme payı, 3D kesim kutulu
-   seçili bölge deneme parçası, fotoğraflı baskı günlüğü, sürüm geçmişi ve STL/STEP/ZIP dışa aktarma.
+## Tamamlanan Aşamalar
+1. **Yerel 3B Tarama Motoru:** Apple Object Capture (`scanner/`) komut satırı aracı ve bellek/süre doğrulaması.
+2. **3B Görüntüleyici ve Geometri Analizi:** Three.js 3B sahne, RANSAC zemin temizleme, otomatik `A ↔ B` seçimi ve 2B FFT kareli altlık ön ölçekleme.
+3. **Proje Yönetimi ve 3B Cetvel:** Çoklu proje depolama, fotoğraf yükleme, arayüzden arka plan tarama ve çoklu 3B Cetvel.
+4. **AI Parametrik CAD Taslak:** Gemini API + bağımsız parametreli `build123d` üretimi ve yan yana 3B karşılaştırma.
+5. **Katmanlı Bozmadan Revizyon ve Ölçüm Döngüsü:** Özellik ağacı revizyonu, `scipy` KD-Tree CAD–Tarama sapma kontrolü, adım adım ölçüm rehberi, obje açıklaması bağlamı ve ölçüm ekipmanı profili.
+6. **3B Baskı Hazırlığı, Dışa Aktarma ve macOS Paketleme:** Malzeme çekme/geçme toleransı, 3B kesim kutulu bölgesel deneme parçası, baskı günlüğü, sürüm geçmişi, STL/STEP/ZIP dışa aktarma ve tam bağımsız `.app` / `.dmg` paketi.
