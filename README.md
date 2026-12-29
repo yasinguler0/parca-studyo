@@ -1,19 +1,18 @@
 # Parça Stüdyosu
 
-Küçük fiziksel objelerin fotoğraflarından **yerel 3B tarama** üreten, **yapay zekâ destekli katmanlı parametrik CAD** modeline dönüştüren ve 3B yazıcıda basılmadan önce **malzeme çekme / geçme toleransı** ayarlayarak **STL, STEP ve bölgesel deneme parçası** dışa aktarmayı sağlayan yerel macOS uygulaması.
+Küçük fiziksel objelerin fotoğraflarından **yerel dokulu 3B tarama** üreten, **yapay zekâ destekli 3B kumpas planıyla** gerçek tarama ağını hiçbir yüzey detayını kaybetmeden milimetrik olarak kalibre eden ve 3B yazıcıda basılmadan önce **malzeme çekme / geçme toleransı** uygulayarak **su geçirmez katı STL, dokulu OBJ ve bölgesel deneme parçası** dışa aktaran macOS uygulaması.
 
 ---
 
 ## Temel Özellikler
 
-- **Yerel 3B Tarama ve Otomatik Zemin Temizleme:** Fotoğraflardan Apple Object Capture (`PhotogrammetrySession`) ile 3B ağ üretir; RANSAC düzlem analiziyle altlık yüzeyini otomatik temizler. Kareli altlık kullanıldıysa 90° dik simetrili 2B FFT ile otomatik ön ölçek çıkarır.
-- **3B Görüntüleyici, Ölçekleme ve 3B Cetvel:** Three.js tabanlı 3B sahne üzerinde referans ölçekleme ve çoklu nokta arası mesafe ölçümü.
-- **AI Destekli Katmanlı Parametrik CAD:** Çok modlu Gemini modeli; gerçek fotoğrafları, 4 açılı teknik görünümleri, 2.5B yükseklik haritası oyuk/kademe analizini ve obje açıklamasını birleştirerek bağımsız parametreli `build123d` (OpenCascade) katmanları üretir.
-- **Adım Adım Ölçüm ve Bozmadan Revizyon:** Tahmini (kırmızı) ölçüler kullanıcı tarafından ölçüldükçe kesin (yeşil) olarak kilitlenir; kilitli katmanları ve kesin ölçüleri bozmadan yeni özellik katmanı eklenebilir veya tek katman revize edilebilir.
-- **CAD – Tarama Sapma Kontrolü:** `scipy.spatial.cKDTree` ile üretilen CAD modeli ve 3B tarama arasındaki yüzey farkını (mm) hesaplar.
-- **3B Baskı Toleransı ve Bölgesel Deneme Parçası:** Gerçek ölçüleri bozmadan yalnızca dışa aktarma aşamasında filament çekme payı (`XY / Z %`) ve delik/pim geçme boşluğu (`mm`) uygular; 3B kesim kutusuyla objenin yalnızca kritik bir bölgesini hızlı uyum testi için kesip STL/STEP olarak dışa aktarır.
+- **Yerel 3B Tarama ve Otomatik Zemin Temizleme:** Fotoğraflardan Apple Object Capture (`PhotogrammetrySession`) ile yüksek detaylı dokulu 3B ağ üretir; RANSAC düzlem analiziyle altlık yüzeyini otomatik temizler ve modeli masa düzlemine göre dik hizalar. Kareli altlık kullanıldıysa 90° dik simetrili 2B FFT ile ön ölçek çıkarır.
+- **Gerçek 3B Model Üzerinde Kumpas Kalibrasyonu:** Three.js 3B sahne içinde paralel dış çene, iç çene ve derinlik çubuğu geometrilerini doğrudan dokulu 3B objenin ölçülecek yüzeylerine yerleştirir; eşzamanlı canlı dijital kumpas rehberiyle adım adım ölçü aldırır.
+- **Ağ Koruyucu Çok Noktalı Deformasyon ve Belirsizlik Denetimi:** Çok modlu Gemini modeli; gerçek fotoğrafları, 10 mm cetvelli 4 açılı teknik görünümleri ve 2.5B yükseklik analizini birleştirerek kaç bölgeden kaç kumpas ölçüsü alınacağını belirler. Girilen ölçülerle dokulu 3B ağı pürüzsüz (`tanh` + kosinüs pencereli) anizotropik kalibrasyondan geçirir; ilk tur bittiğinde kalan tahmini bölgeleri otomatik denetler.
+- **Su Geçirmez Yüksek Detaylı Baskı STL ve Tolerans Katmanı:** Kalibre edilmiş gerçek 3B ağın açık taban halkalarını düzlemsel üçgenlemeyle kapatarak dilimleyiciye hazır katı STL üretir; gerçek kumpas ölçülerini bozmadan yalnızca baskı çıktısına filament çekme payı (`XY / Z %`) ve yarık/delik/pim geçme boşluğu (`mm`) uygular.
+- **3B Kesim Kutulu Bölgesel Deneme Parçası:** Tüm objeyi basmadan önce yalnızca kritik bir yarık, delik veya geçme bölgesini 6 düzlemli üçgen kırpma ile kesip birkaç dakikalık hızlı uyum testi STL'i olarak dışa aktarır.
 - **Baskı Günlüğü, Sürüm Geçmişi ve Tam Arşiv:** Deneme baskısı uyum notları, adlandırılmış sürüm geri yükleme ve taşınabilir proje `ZIP` paketi.
-- **Bağımsız macOS Masaüstü Uygulaması:** Yerel `AppKit + WKWebView` penceresi, özel uygulama simgesi ve gömülü Python/CAD çalışma zamanıyla tek tıkla kurulabilir `.app` / `.dmg` paketi.
+- **Bağımsız macOS Masaüstü Uygulaması:** Yerel `AppKit + WKWebView` penceresi, özel uygulama simgesi ve gömülü Python çalışma zamanıyla tek tıkla kurulabilir `.app` / `.dmg` paketi.
 
 ---
 
@@ -23,10 +22,9 @@ Küçük fiziksel objelerin fotoğraflarından **yerel 3B tarama** üreten, **ya
 |---|---|---|
 | Masaüstü Kabuğu | Swift (`AppKit`, `WKWebView`) | Yerel macOS penceresi, menü, dosya seçme/kaydetme ve yaşam döngüsü yönetimi |
 | 3B Tarama Motoru | Swift (`RealityKit` / Object Capture) | Apple Silicon GPU üzerinde yerel fotogrametri |
-| Sunucu ve Geometri | Python 3.12, FastAPI, NumPy, SciPy | Proje yönetimi, RANSAC zemin temizleme, 2B FFT ölçekleme ve sapma analizi |
-| Parametrik CAD | `build123d` (`nanocct` / OpenCascade) | Katmanlı katı modelleme, tolerans telafisi, bölgesel kesim, STL/STEP dışa aktarma |
-| Yapay Zekâ | Google Gemini API (`google-genai`) | Çok modlu geometri analizi, parametre önerisi ve katmanlı revizyon |
-| Arayüz | Vanilla JS (ES Modules), Three.js | Yan yana 3B tarama/CAD karşılaştırması ve etkileşimli kesim önizlemesi |
+| Geometri ve Ağ Kalibrasyonu | Python 3.12, FastAPI, NumPy, SciPy | RANSAC zemin temizleme, 3B yüzey kumpas yakalama, pürüzsüz ağ kalibrasyonu ve su geçirmez STL üretimi |
+| Yapay Zekâ | Google Gemini API (`google-genai`) | Çok modlu bölgesel kumpas ölçüm planlama ve belirsizlik denetimi |
+| 3B Arayüz | Vanilla JS (ES Modules), Three.js | Stüdyo aydınlatmalı dokulu 3B görüntüleyici, sahne içi 3B kumpas çeneleri ve kesim önizlemesi |
 | Paketleme | PyInstaller, `codesign`, `hdiutil` | Harici bağımlılık gerektirmeyen `.app` ve `.dmg` dağıtımı |
 
 ---
@@ -52,5 +50,5 @@ Sunucu `http://127.0.0.1:8000` adresinde başlar.
 ---
 
 ## Gizlilik ve Güvenlik
-- Fotoğraflar, 3B taramalar, CAD modelleri ve proje verileri yalnızca kullanıcının bilgisayarında tutulur; yalnızca AI analizi istendiğinde özet görüntüler ve geometri bağlamı Gemini API'ye gönderilir.
+- Fotoğraflar, 3B taramalar, kalibre ağlar ve proje verileri yalnızca kullanıcının bilgisayarında tutulur; yalnızca AI kumpas planlaması istendiğinde özet görüntüler ve geometri bağlamı Gemini API'ye gönderilir.
 - API anahtarları kaynak kodda yer almaz; yerel `.env` dosyası `chmod 600` ile korunur ve `.gitignore` tarafından hariç tutulur.

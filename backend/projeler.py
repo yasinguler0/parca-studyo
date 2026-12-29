@@ -62,7 +62,9 @@ def tarama_obj_var_mi(klasor: Path) -> bool:
     if not klasor.is_dir():
         return False
     return any(
-        f.suffix.lower() == ".obj" and not f.name.startswith(TEMIZ_ONEK)
+        f.suffix.lower() == ".obj"
+        and not f.name.startswith(TEMIZ_ONEK)
+        and not f.name.startswith("kalibre_")
         for f in klasor.iterdir()
     )
 
@@ -193,12 +195,18 @@ class ProjeDeposu:
         fotolar = self.fotograflar(pid)
         tarama_dir = p / "tarama"
         tarama_var = tarama_obj_var_mi(tarama_dir)
-        cad_var = (p / "cad" / "taslak.json").is_file()
+        kumpas_plani = json_oku(tarama_dir / "kumpas_plani.json", None) if tarama_var else None
+        cad_var = bool(kumpas_plani) or (p / "cad" / "baski_hazir.stl").is_file()
         olcek = json_oku(tarama_dir / "olcek.json", None) if tarama_var else None
         son = m.get("son_tarama")
 
+        olculer = (kumpas_plani or {}).get("olculer") or []
+        olculen_adet = sum(1 for x in olculer if x.get("durum") == "olculdu")
+
         if canli and canli.get("calisiyor"):
             durum, metin = "taraniyor", f"Taranıyor %{canli.get('yuzde', 0)}"
+        elif tarama_var and olcek and olcek.get("durum") == "olculdu" and olculer:
+            durum, metin = "kalibre", f"Kumpas Kalibrasyonu ({olculen_adet}/{len(olculer)})"
         elif tarama_var and olcek and olcek.get("durum") == "olculdu":
             durum, metin = "olceklendi", "Ölçeklendi"
         elif tarama_var and olcek:

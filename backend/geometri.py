@@ -26,12 +26,15 @@ from PIL import Image
 
 ANALIZ_DOSYA_ADI = "geometri_analiz.json"
 TEMIZ_ONEK = "temiz_"
+KALIBRE_ONEK = "kalibre_"
 
 
 def kaynak_obj_bul(klasor: Path) -> Optional[Path]:
-    """Temizlenmiş türev dosya dışındaki asıl tarama .obj dosyasını döndürür."""
+    """Temizlenmiş ve kalibre edilmiş türev dosyalar dışındaki asıl tarama .obj dosyasını döndürür."""
     adaylar = sorted(
-        p for p in klasor.glob("*.obj") if not p.name.startswith(TEMIZ_ONEK)
+        p
+        for p in klasor.glob("*.obj")
+        if not p.name.startswith(TEMIZ_ONEK) and not p.name.startswith(KALIBRE_ONEK)
     )
     if adaylar:
         return adaylar[0]
@@ -302,19 +305,38 @@ def taramayi_analiz_et_ve_temizle(klasor: Path, zorla: bool = False) -> dict:
 
     assert en_iyi_kutu is not None
     _, en_iyi_derece, boy_u, en_w, ru, rw = en_iyi_kutu
+    aci_rad = np.radians(en_iyi_derece)
+    ca_b, sa_b = float(np.cos(aci_rad)), float(np.sin(aci_rad))
+    eksen_x = e1 * ca_b + e2 * sa_b
+    eksen_y = -e1 * sa_b + e2 * ca_b
+    eksen_z = normal / float(np.linalg.norm(normal))
     if en_w > boy_u:
         boy_u, en_w = en_w, boy_u
         ru, rw = rw, -ru
+        eksen_x, eksen_y = eksen_y, -eksen_x
 
-    parca_yukseklik = float(H.max() - (0.0 if zemin_temizlendi else H.min()))
+    eksen_x = eksen_x / float(np.linalg.norm(eksen_x))
+    eksen_y = eksen_y / float(np.linalg.norm(eksen_y))
+    h_min = 0.0 if zemin_temizlendi else float(H.min())
+    parca_yukseklik = float(H.max() - h_min)
 
-    # En uzun dış kenarın iki uç yüzeyinde gerçek ağ noktaları (A ve B) seç
-    orta_w = 0.5 * float(rw.max() + rw.min())
-    orta_h = float(np.percentile(H, 60))
-    puan_a = (ru - float(ru.min())) * 8.0 + np.abs(rw - orta_w) + np.abs(H - orta_h)
-    puan_b = (float(ru.max()) - ru) * 8.0 + np.abs(rw - orta_w) + np.abs(H - orta_h)
-    nokta_a = PV[int(np.argmin(puan_a))]
-    nokta_b = PV[int(np.argmin(puan_b))]
+    # GERÇEK PARALEL KUMPAS ÇENESİ HESABI:
+    # Eski yöntem iki uç köşeyi doğrudan birleştirdiği için kavisli parçalarda eğik (diyagonal) çizgi
+    # çiziyordu. Gerçek bir kumpasta iki çene `eksen_x` yönüne DİK iki paralel düzlemdir:
+    # temas_a (u = u_min) ve temas_b (u = u_max) gerçek temas köşeleridir;
+    # nokta_a -> nokta_b ölçü çizgisi ise TAM `eksen_x` doğrultusundadır ve uzunluğu tam `boy_u` kadardır!
+    idx_min = int(np.argmin(ru))
+    idx_max = int(np.argmax(ru))
+    temas_a = PV[idx_min]
+    temas_b = PV[idx_max]
+    u_min, u_max = float(ru[idx_min]), float(ru[idx_max])
+    w_ort = 0.5 * float(rw[idx_min] + rw[idx_max])
+    h_cizgi = float(H.min()) + parca_yukseklik * 0.55
+
+    # Merkez tabanlı koordinat dönüşümü: P = merkez + u*eksen_x + w*eksen_y + h*eksen_z
+    # (ru ve rw, U=(PV-merkez)@e1 üzerinden hesaplandığı için tam ortonormal baz oluşturur)
+    nokta_a = merkez + u_min * eksen_x + w_ort * eksen_y + h_cizgi * eksen_z
+    nokta_b = merkez + u_max * eksen_x + w_ort * eksen_y + h_cizgi * eksen_z
     ham_ab = float(np.linalg.norm(nokta_b - nokta_a))
 
     sonuc = {
@@ -334,8 +356,19 @@ def taramayi_analiz_et_ve_temizle(klasor: Path, zorla: bool = False) -> dict:
         "onerilen_ab": {
             "nokta_a": [round(float(x), 6) for x in nokta_a],
             "nokta_b": [round(float(x), 6) for x in nokta_b],
+            "temas_a": [round(float(x), 6) for x in temas_a],
+            "temas_b": [round(float(x), 6) for x in temas_b],
+            "eksen": [round(float(x), 6) for x in eksen_x],
             "ham_mesafe": round(ham_ab, 6),
-            "aciklama": "Parça toplam dış uzunluğu (Otomatik tespit)",
+            "aciklama": "Parça toplam dış uzunluğu (Paralel kumpas çenesi)",
+        },
+        "obb_cerceve": {
+            "merkez": [round(float(x), 6) for x in merkez],
+            "eksen_x": [round(float(x), 6) for x in eksen_x],
+            "eksen_y": [round(float(x), 6) for x in eksen_y],
+            "eksen_z": [round(float(x), 6) for x in eksen_z],
+            "min_xyz": [round(u_min, 6), round(float(rw.min()), 6), round(h_min, 6)],
+            "max_xyz": [round(u_max, 6), round(float(rw.max()), 6), round(float(H.max()), 6)],
         },
         "zemin_duzlemi": {
             "merkez": [round(float(x), 6) for x in merkez],

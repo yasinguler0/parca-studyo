@@ -26,6 +26,13 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from backend.ag_kalibrasyon import (
+    ai_kumpas_belirsizlik_denetle,
+    ai_kumpas_plani_olustur,
+    kalibre_edilmis_ag_uret,
+    kullanici_iki_nokta_kumpas_eslestir,
+    yuksek_detay_baski_stl_uret,
+)
 from backend.ai_servis import (
     ai_durum,
     gemini_ile_analiz_et,
@@ -223,13 +230,18 @@ def model_bilgisi(pid: str) -> dict:
         mtl = adaylar[0] if adaylar else None
 
     olcek = json_oku(klasor / "olcek.json", None)
+    kumpas_plani = json_oku(klasor / "kumpas_plani.json", None)
     taban = f"/api/projeler/{pid}/tarama-dosya/"
+    kalibre_ad = (kumpas_plani or {}).get("kalibre_obj")
+    kalibre_var = bool(kalibre_ad and (klasor / kalibre_ad).is_file())
+    t_ek = quote((kumpas_plani or {}).get("guncelleme") or "")
     return {
         "proje_id": pid,
         "obj_dosyasi": kaynak.name,
         "dosya_taban_url": taban,
         "ham_obj_url": taban + quote(kaynak.name),
         "temiz_obj_url": taban + quote(analiz["temiz_obj"]),
+        "kalibre_obj_url": f"{taban}{quote(kalibre_ad)}?t={t_ek}" if kalibre_var else None,
         "mtl_url": taban + quote(mtl.name) if mtl and mtl.exists() else None,
         "zemin_temizlendi": analiz["zemin_temizlendi"],
         "ham_kose_sayisi": analiz["ham_kose_sayisi"],
@@ -237,8 +249,12 @@ def model_bilgisi(pid: str) -> dict:
         "temiz_kose_sayisi": analiz["temiz_kose_sayisi"],
         "temiz_ucgen_sayisi": analiz["temiz_ucgen_sayisi"],
         "parca_ham_boyut": analiz["parca_ham_boyut"],
+        "yukari_vektor": (analiz.get("obb_cerceve") or {}).get("eksen_z") or [0.0, 1.0, 0.0],
         "onerilen_ab": analiz["onerilen_ab"],
         "olcek": olcek,
+        "kumpas_plani": kumpas_plani,
+        "ai": ai_durum(),
+        "ekipmanlar": {"tum": TUM_EKIPMANLAR, "secili": ekipmanlari_oku()},
         "belirsizlikler": belirsizlik_listesi_uret(analiz, olcek),
         "cetvel": json_oku(klasor / "cetvel.json", []),
     }
@@ -481,6 +497,10 @@ def olcek_kaydet(pid: str, istek: OlcekIstegi) -> dict:
             "guncellenme_zamani": simdi_iso(),
         },
     )
+    mevcut_plan = json_oku(klasor / "kumpas_plani.json", None)
+    if mevcut_plan:
+        kalibre_edilmis_ag_uret(klasor, mevcut_plan)
+    _baski_onbellek_temizle(proje_yolu(pid))
     depo.dokun(pid)
     return model_bilgisi(pid)
 
@@ -525,6 +545,10 @@ def olcek_onayla(pid: str) -> dict:
     olcek["durum"] = "olculdu"
     olcek["guncellenme_zamani"] = simdi_iso()
     json_yaz(klasor / "olcek.json", olcek)
+    mevcut_plan = json_oku(klasor / "kumpas_plani.json", None)
+    if mevcut_plan:
+        kalibre_edilmis_ag_uret(klasor, mevcut_plan)
+    _baski_onbellek_temizle(proje_yolu(pid))
     depo.dokun(pid)
     return model_bilgisi(pid)
 
@@ -533,6 +557,154 @@ def olcek_onayla(pid: str) -> dict:
 def olcek_sifirla(pid: str) -> dict:
     klasor = tarama_klasoru_gerekli(pid)
     (klasor / "olcek.json").unlink(missing_ok=True)
+    (klasor / "kumpas_plani.json").unlink(missing_ok=True)
+    for f in klasor.glob("kalibre_*.obj"):
+        f.unlink(missing_ok=True)
+    _baski_onbellek_temizle(proje_yolu(pid))
+    depo.dokun(pid)
+    return model_bilgisi(pid)
+
+
+# ---------------------------------------------------------------- Gerçek 3B Ağ Üzerinde Kumpas Kalibrasyonu
+class KumpasOlcuGuncelleIstegi(BaseModel):
+    deger_mm: float = Field(..., gt=0)
+    durum: str = Field(default="olculdu")
+    alet: Optional[str] = Field(default=None)
+    nokta_1: Optional[list[float]] = Field(default=None, min_length=3, max_length=3)
+    nokta_2: Optional[list[float]] = Field(default=None, min_length=3, max_length=3)
+
+
+class ManuelKumpasEkleIstegi(BaseModel):
+    ad: str = Field(..., min_length=1, max_length=80)
+    olcum_tipi: str = Field(default="dis_cene")
+    nokta_1: list[float] = Field(..., min_length=3, max_length=3)
+    nokta_2: list[float] = Field(..., min_length=3, max_length=3)
+    deger_mm: Optional[float] = Field(default=None, gt=0)
+
+
+def _baski_onbellek_temizle(p: Path) -> None:
+    (p / "cad" / "baski_meta.json").unlink(missing_ok=True)
+
+
+@app.post("/api/projeler/{pid}/kumpas/planla")
+def kumpas_plani_olustur_uc(pid: str, istek: AiAnalizIstegi) -> dict:
+    p = proje_yolu(pid)
+    klasor = tarama_klasoru_gerekli(pid)
+    try:
+        ai_kumpas_plani_olustur(p, klasor, ek_not=istek.ek_not, ekipmanlar=ekipmanlari_oku())
+    except RuntimeError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Kumpas ölçüm planı oluşturulamadı: {e}")
+    _baski_onbellek_temizle(p)
+    depo.dokun(pid)
+    return model_bilgisi(pid)
+
+
+@app.patch("/api/projeler/{pid}/kumpas/olcu/{olcu_id}")
+def kumpas_olcusu_guncelle_uc(pid: str, olcu_id: str, istek: KumpasOlcuGuncelleIstegi) -> dict:
+    p = proje_yolu(pid)
+    klasor = tarama_klasoru_gerekli(pid)
+    plan = json_oku(klasor / "kumpas_plani.json", None)
+    if not plan:
+        raise HTTPException(status_code=404, detail="Önce AI ile kumpas ölçüm planını oluşturun.")
+    if istek.durum not in {"olculdu", "tahmin", "deneme"}:
+        raise HTTPException(status_code=400, detail="Geçersiz ölçü durumu.")
+
+    olcek = json_oku(klasor / "olcek.json", None)
+    s0 = float(olcek["olcek_katsayisi"]) if olcek and olcek.get("olcek_katsayisi") else 1.0
+
+    hedef = None
+    for o in plan.get("olculer") or []:
+        if o["id"] == olcu_id:
+            hedef = o
+            break
+    if hedef is None:
+        raise HTTPException(status_code=404, detail="Ölçü bulunamadı.")
+
+    # Kullanıcı 3B model üzerinde özel P1-P2 noktası seçtiyse o köşelere ve eksene kilitle
+    if istek.nokta_1 and istek.nokta_2:
+        nokta_dogrula(*istek.nokta_1, *istek.nokta_2)
+        eslesme = kullanici_iki_nokta_kumpas_eslestir(klasor, istek.nokta_1, istek.nokta_2)
+        hedef.update(eslesme)
+
+    hedef["deger_mm"] = round(float(istek.deger_mm), 3)
+    hedef["durum"] = istek.durum
+    if istek.alet:
+        hedef["kullanilan_alet"] = istek.alet
+
+    kalibre_edilmis_ag_uret(klasor, plan)
+    _baski_onbellek_temizle(p)
+    depo.dokun(pid)
+    return model_bilgisi(pid)
+
+
+@app.post("/api/projeler/{pid}/kumpas/manuel-ekle")
+def kumpas_manuel_olcu_ekle(pid: str, istek: ManuelKumpasEkleIstegi) -> dict:
+    p = proje_yolu(pid)
+    klasor = tarama_klasoru_gerekli(pid)
+    nokta_dogrula(*istek.nokta_1, *istek.nokta_2)
+    olcek = json_oku(klasor / "olcek.json", None)
+    if not olcek or not olcek.get("olcek_katsayisi"):
+        raise HTTPException(status_code=400, detail="Önce ana referans ölçeğini (A ↔ B) kaydedin.")
+
+    eslesme = kullanici_iki_nokta_kumpas_eslestir(klasor, istek.nokta_1, istek.nokta_2)
+    plan = json_oku(klasor / "kumpas_plani.json", None) or {
+        "tarih": simdi_iso(),
+        "model": "manuel",
+        "parca_ozeti": "Kullanıcı tanımlı 3B kumpas kalibrasyonu",
+        "plan_ozeti": "Model üzerinden seçilen kumpas ölçüleri",
+        "denetim_turu": 0,
+        "son_denetim": None,
+        "olculer": [],
+    }
+    yeni_deger = round(float(istek.deger_mm), 3) if istek.deger_mm else eslesme["tahmini_mm"]
+    plan["olculer"].append({
+        "id": f"manuel_{secrets.token_hex(3)}",
+        "ad": istek.ad.strip(),
+        "bolge": "Elle Seçilen",
+        "aciklama": f"3B model üzerinde seçilen iki yüzey noktası arası ({eslesme['eksen']} ekseni)",
+        "olcum_tipi": istek.olcum_tipi if istek.olcum_tipi in ("dis_cene", "ic_cene", "derinlik_cubugu") else "dis_cene",
+        "olcum_yontemi": "Dijital kumpas",
+        **eslesme,
+        "deger_mm": yeni_deger,
+        "durum": "olculdu" if istek.deger_mm else "tahmin",
+        "tur": 1,
+    })
+    kalibre_edilmis_ag_uret(klasor, plan)
+    _baski_onbellek_temizle(p)
+    depo.dokun(pid)
+    return model_bilgisi(pid)
+
+
+@app.delete("/api/projeler/{pid}/kumpas/olcu/{olcu_id}")
+def kumpas_olcusu_sil_uc(pid: str, olcu_id: str) -> dict:
+    p = proje_yolu(pid)
+    klasor = tarama_klasoru_gerekli(pid)
+    plan = json_oku(klasor / "kumpas_plani.json", None)
+    if not plan:
+        raise HTTPException(status_code=404, detail="Kumpas ölçüm planı bulunamadı.")
+    eski = plan.get("olculer") or []
+    yeni = [o for o in eski if o.get("id") != olcu_id]
+    if len(yeni) == len(eski):
+        raise HTTPException(status_code=404, detail="Silinecek ölçü bulunamadı.")
+    plan["olculer"] = yeni
+    kalibre_edilmis_ag_uret(klasor, plan)
+    _baski_onbellek_temizle(p)
+    depo.dokun(pid)
+    return model_bilgisi(pid)
+
+
+@app.post("/api/projeler/{pid}/kumpas/denetle")
+def kumpas_belirsizlik_denetle_uc(pid: str) -> dict:
+    p = proje_yolu(pid)
+    klasor = tarama_klasoru_gerekli(pid)
+    try:
+        ai_kumpas_belirsizlik_denetle(p, klasor, ekipmanlar=ekipmanlari_oku())
+    except (ValueError, RuntimeError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Belirsizlik denetiminde hata oluştu: {e}")
     depo.dokun(pid)
     return model_bilgisi(pid)
 
@@ -1005,7 +1177,12 @@ def _baski_gunlugu_oku(pid: str, p: Path) -> list[dict]:
 def _disa_aktar_durumu(pid: str) -> dict:
     p = proje_yolu(pid)
     cad_dir = p / "cad"
-    taslak = json_oku(cad_dir / "taslak.json", None)
+    tarama_dir = depo.tarama_klasoru(pid)
+    tarama_var = tarama_obj_var_mi(tarama_dir)
+    olcek = json_oku(tarama_dir / "olcek.json", None) if tarama_var else None
+    olcek_hazir = bool(tarama_var and olcek and olcek.get("durum") == "olculdu" and olcek.get("olcek_katsayisi"))
+    kumpas_plani = json_oku(tarama_dir / "kumpas_plani.json", None) if tarama_var else None
+
     tolerans = tolerans_oku(p)
     gunluk = _baski_gunlugu_oku(pid, p)
     surumler_ham = _surumleri_oku(p)
@@ -1015,16 +1192,16 @@ def _disa_aktar_durumu(pid: str) -> dict:
             "etiket": s["etiket"],
             "notlar": s.get("notlar", ""),
             "tarih": s["tarih"],
-            "katman_sayisi": len((s.get("taslak") or {}).get("katmanlar") or []),
+            "katman_sayisi": 1,
             "olculen_sayisi": sum(
-                1 for prm in ((s.get("taslak") or {}).get("parametreler") or []) if prm.get("durum") == "olculdu"
+                1 for prm in ((s.get("kumpas_plani") or {}).get("olculer") or []) if prm.get("durum") == "olculdu"
             ),
-            "toplam_parametre": len((s.get("taslak") or {}).get("parametreler") or []),
+            "toplam_parametre": len((s.get("kumpas_plani") or {}).get("olculer") or []),
         }
         for s in reversed(surumler_ham)
     ]
 
-    if not taslak:
+    if not olcek_hazir:
         return {
             "hazir": False,
             "proje": ozet(pid),
@@ -1038,24 +1215,16 @@ def _disa_aktar_durumu(pid: str) -> dict:
             "baski_gunlugu": gunluk,
         }
 
-    taslak = taslak_katmanlara_gecir(dict(taslak))
     baski_meta_yolu = cad_dir / "baski_meta.json"
     baski_meta = json_oku(baski_meta_yolu, None)
 
-    # Taslak veya tolerans değişmişse baskı modelini güncel tut
-    imza = f"{taslak.get('tarih', '')}|{tolerans.get('guncelleme', '')}"
+    imza = f"ag|{(kumpas_plani or {}).get('guncelleme', '')}|{olcek.get('guncellenme_zamani', '')}|{tolerans.get('guncelleme', '')}"
     if (
         not baski_meta
         or baski_meta.get("kaynak_imza") != imza
         or not (cad_dir / "baski_hazir.stl").is_file()
     ):
-        baski_meta = baski_modeli_uret(
-            taslak["katmanlar"],
-            taslak.get("parametreler", []),
-            tolerans,
-            cad_dir,
-            kesim=None,
-        )
+        baski_meta = yuksek_detay_baski_stl_uret(p, tarama_dir, tolerans, kesim=None)
         baski_meta["kaynak_imza"] = imza
         json_yaz(baski_meta_yolu, baski_meta)
 
@@ -1064,7 +1233,7 @@ def _disa_aktar_durumu(pid: str) -> dict:
     baski_yanit = {
         **baski_meta,
         "stl_url": f"{cad_taban}{baski_meta['stl_dosyasi']}?t={b_ek}",
-        "step_url": f"{cad_taban}{baski_meta['step_dosyasi']}?t={b_ek}" if baski_meta.get("step_dosyasi") else None,
+        "step_url": None,
     }
 
     deneme_meta = json_oku(cad_dir / "deneme_meta.json", None)
@@ -1074,24 +1243,25 @@ def _disa_aktar_durumu(pid: str) -> dict:
         deneme_yanit = {
             **deneme_meta,
             "stl_url": f"{cad_taban}deneme_parcasi.stl?t={d_ek}",
-            "step_url": f"{cad_taban}deneme_parcasi.step?t={d_ek}" if (cad_dir / "deneme_parcasi.step").is_file() else None,
+            "step_url": None,
         }
 
-    nom = taslak.get("cad_sonuc") or {}
-    n_ek = quote(taslak.get("tarih", ""))
     nominal_yanit = {
-        **nom,
-        "stl_url": f"{cad_taban}{nom['stl_dosyasi']}?t={n_ek}" if nom.get("stl_dosyasi") else None,
-        "step_url": f"{cad_taban}{nom['step_dosyasi']}?t={n_ek}" if nom.get("step_dosyasi") else None,
+        "stl_dosyasi": "taslak.stl",
+        "stl_url": f"{cad_taban}taslak.stl?t={b_ek}" if (cad_dir / "taslak.stl").is_file() else None,
+        "step_url": None,
     }
 
-    paramlar = taslak.get("parametreler") or []
-    olcu_ozeti = {
-        "toplam": len(paramlar),
-        "olculdu": sum(1 for x in paramlar if x.get("durum") == "olculdu"),
-        "deneme": sum(1 for x in paramlar if x.get("durum") == "deneme"),
-        "tahmin": sum(1 for x in paramlar if x.get("durum") not in ("olculdu", "deneme")),
-    }
+    olculer = (kumpas_plani or {}).get("olculer") or []
+    if olculer:
+        olcu_ozeti = {
+            "toplam": len(olculer),
+            "olculdu": sum(1 for x in olculer if x.get("durum") == "olculdu"),
+            "deneme": sum(1 for x in olculer if x.get("durum") == "deneme"),
+            "tahmin": sum(1 for x in olculer if x.get("durum") not in ("olculdu", "deneme")),
+        }
+    else:
+        olcu_ozeti = {"toplam": 1, "olculdu": 1, "deneme": 0, "tahmin": 0}
 
     return {
         "hazir": True,
@@ -1119,42 +1289,27 @@ def disa_aktar_getir(pid: str) -> dict:
 def disa_aktar_tolerans_uygula(pid: str, istek: ToleransIstegi) -> dict:
     p = proje_yolu(pid)
     cad_dir = p / "cad"
-    taslak = json_oku(cad_dir / "taslak.json", None)
-    if not taslak:
-        raise HTTPException(status_code=404, detail="Önce 4. Ölçüm adımında CAD taslağı oluşturun.")
-    taslak = taslak_katmanlara_gecir(dict(taslak))
+    tarama_dir = tarama_klasoru_gerekli(pid)
     tolerans = tolerans_kaydet(p, istek.model_dump())
     try:
-        baski_meta = baski_modeli_uret(
-            taslak["katmanlar"],
-            taslak.get("parametreler", []),
-            tolerans,
-            cad_dir,
-            kesim=None,
-        )
+        baski_meta = yuksek_detay_baski_stl_uret(p, tarama_dir, tolerans, kesim=None)
     except RuntimeError as e:
         raise HTTPException(status_code=422, detail=str(e))
 
-    baski_meta["kaynak_imza"] = f"{taslak.get('tarih', '')}|{tolerans.get('guncelleme', '')}"
+    olcek = json_oku(tarama_dir / "olcek.json", {})
+    kumpas_plani = json_oku(tarama_dir / "kumpas_plani.json", None)
+    baski_meta["kaynak_imza"] = f"ag|{(kumpas_plani or {}).get('guncelleme', '')}|{olcek.get('guncellenme_zamani', '')}|{tolerans.get('guncelleme', '')}"
     json_yaz(cad_dir / "baski_meta.json", baski_meta)
 
-    # Aktif bir deneme parçası kesimi varsa aynı kutuyla onu da yeni toleransla güncelle
     eski_deneme = json_oku(cad_dir / "deneme_meta.json", None)
     if eski_deneme and eski_deneme.get("kesim"):
         try:
-            yeni_deneme = baski_modeli_uret(
-                taslak["katmanlar"],
-                taslak.get("parametreler", []),
-                tolerans,
-                cad_dir,
-                kesim=eski_deneme["kesim"],
-            )
+            yeni_deneme = yuksek_detay_baski_stl_uret(p, tarama_dir, tolerans, kesim=eski_deneme["kesim"])
             yeni_deneme["kesim"] = eski_deneme["kesim"]
             json_yaz(cad_dir / "deneme_meta.json", yeni_deneme)
         except RuntimeError:
             (cad_dir / "deneme_meta.json").unlink(missing_ok=True)
             (cad_dir / "deneme_parcasi.stl").unlink(missing_ok=True)
-            (cad_dir / "deneme_parcasi.step").unlink(missing_ok=True)
 
     depo.dokun(pid)
     return _disa_aktar_durumu(pid)
@@ -1164,21 +1319,12 @@ def disa_aktar_tolerans_uygula(pid: str, istek: ToleransIstegi) -> dict:
 def disa_aktar_deneme_parcasi_kes(pid: str, istek: DenemeKesimIstegi) -> dict:
     p = proje_yolu(pid)
     cad_dir = p / "cad"
-    taslak = json_oku(cad_dir / "taslak.json", None)
-    if not taslak:
-        raise HTTPException(status_code=404, detail="Önce 4. Ölçüm adımında CAD taslağı oluşturun.")
+    tarama_dir = tarama_klasoru_gerekli(pid)
     nokta_dogrula(istek.min_x, istek.max_x, istek.min_y, istek.max_y, istek.min_z, istek.max_z)
-    taslak = taslak_katmanlara_gecir(dict(taslak))
     tolerans = tolerans_oku(p)
     kesim = istek.model_dump()
     try:
-        deneme_meta = baski_modeli_uret(
-            taslak["katmanlar"],
-            taslak.get("parametreler", []),
-            tolerans,
-            cad_dir,
-            kesim=kesim,
-        )
+        deneme_meta = yuksek_detay_baski_stl_uret(p, tarama_dir, tolerans, kesim=kesim)
     except RuntimeError as e:
         raise HTTPException(status_code=400, detail=str(e))
     deneme_meta["kesim"] = kesim
@@ -1200,9 +1346,11 @@ def disa_aktar_deneme_parcasi_temizle(pid: str) -> dict:
 @app.post("/api/projeler/{pid}/surumler")
 def surum_kaydet(pid: str, istek: SurumKaydetIstegi) -> dict:
     p = proje_yolu(pid)
-    taslak = json_oku(p / "cad" / "taslak.json", None)
-    if not taslak:
-        raise HTTPException(status_code=404, detail="Kaydedilecek CAD taslağı yok.")
+    tarama_dir = tarama_klasoru_gerekli(pid)
+    kumpas_plani = json_oku(tarama_dir / "kumpas_plani.json", None)
+    olcek = json_oku(tarama_dir / "olcek.json", None)
+    if not olcek:
+        raise HTTPException(status_code=404, detail="Kaydedilecek ölçek/kalibrasyon verisi yok.")
     surumler = _surumleri_oku(p)
     surumler.append(
         {
@@ -1210,10 +1358,12 @@ def surum_kaydet(pid: str, istek: SurumKaydetIstegi) -> dict:
             "etiket": istek.etiket.strip()[:80],
             "notlar": istek.notlar.strip()[:300],
             "tarih": simdi_iso(),
-            "taslak": taslak,
+            "olcek": olcek,
+            "kumpas_plani": kumpas_plani,
             "tolerans": tolerans_oku(p),
         }
     )
+    (p / "cad").mkdir(parents=True, exist_ok=True)
     json_yaz(p / "cad" / "surumler.json", surumler[-30:])
     depo.dokun(pid)
     return _disa_aktar_durumu(pid)
@@ -1222,13 +1372,19 @@ def surum_kaydet(pid: str, istek: SurumKaydetIstegi) -> dict:
 @app.post("/api/projeler/{pid}/surumler/{sid}/yukle")
 def surum_geri_yukle(pid: str, sid: str) -> dict:
     p = proje_yolu(pid)
+    tarama_dir = tarama_klasoru_gerekli(pid)
     surumler = _surumleri_oku(p)
     hedef = next((s for s in surumler if s.get("id") == sid), None)
-    if not hedef or not hedef.get("taslak"):
+    if not hedef:
         raise HTTPException(status_code=404, detail="Sürüm bulunamadı.")
+    if hedef.get("olcek"):
+        json_yaz(tarama_dir / "olcek.json", hedef["olcek"])
+    if hedef.get("kumpas_plani"):
+        kalibre_edilmis_ag_uret(tarama_dir, dict(hedef["kumpas_plani"]))
     if hedef.get("tolerans"):
         tolerans_kaydet(p, hedef["tolerans"])
-    _katmanlarla_yeniden_uret(pid, p, dict(hedef["taslak"]), yedekle=True)
+    _baski_onbellek_temizle(p)
+    depo.dokun(pid)
     return _disa_aktar_durumu(pid)
 
 
@@ -1335,20 +1491,26 @@ def baski_fotosu_sun(pid: str, ad: str) -> FileResponse:
 def disa_aktar_dosya_indir(pid: str, tur: str) -> FileResponse:
     p = proje_yolu(pid)
     cad_dir = p / "cad"
+    tarama_dir = depo.tarama_klasoru(pid)
     kok_ad = dosya_adi_temizle(depo.meta(pid).get("ad") or pid)
+    if tur == "kalibre-obj":
+        plan = json_oku(tarama_dir / "kumpas_plani.json", None) or {}
+        kal_ad = plan.get("kalibre_obj")
+        hedef_obj = (tarama_dir / kal_ad) if kal_ad and (tarama_dir / kal_ad).is_file() else None
+        if hedef_obj is None:
+            analiz = taramayi_analiz_et_ve_temizle(tarama_dir)
+            hedef_obj = tarama_dir / analiz["temiz_obj"]
+        return FileResponse(hedef_obj, filename=f"{kok_ad}_dokulu_kalibre.obj", media_type="application/octet-stream")
+
     harita = {
         "baski-stl": ("baski_hazir.stl", f"{kok_ad}_baski_hazir.stl"),
-        "baski-step": ("baski_hazir.step", f"{kok_ad}_baski_hazir.step"),
         "deneme-stl": ("deneme_parcasi.stl", f"{kok_ad}_deneme_parcasi.stl"),
-        "deneme-step": ("deneme_parcasi.step", f"{kok_ad}_deneme_parcasi.step"),
-        "ham-stl": ("taslak.stl", f"{kok_ad}_tam_olcu_ham.stl"),
-        "ham-step": ("taslak.step", f"{kok_ad}_tam_olcu_ham.step"),
-        "python": ("model_kodu.py", f"{kok_ad}_build123d.py"),
+        "ham-stl": ("taslak.stl", f"{kok_ad}_tam_olcu_kalibre.stl"),
     }
     if tur not in harita:
         raise HTTPException(status_code=400, detail="Bilinmeyen dışa aktarma türü.")
     kaynak_ad, indirme_adi = harita[tur]
-    if tur in ("baski-stl", "baski-step") and not (cad_dir / kaynak_ad).is_file():
+    if tur in ("baski-stl", "ham-stl") and not (cad_dir / kaynak_ad).is_file():
         _disa_aktar_durumu(pid)
     hedef = cad_dir / kaynak_ad
     if not hedef.is_file():
@@ -1359,7 +1521,7 @@ def disa_aktar_dosya_indir(pid: str, tur: str) -> FileResponse:
 @app.get("/api/projeler/{pid}/disa-aktar/zip")
 def disa_aktar_proje_zip(pid: str) -> Response:
     p = proje_yolu(pid)
-    if (p / "cad" / "taslak.json").is_file() and not (p / "cad" / "baski_hazir.stl").is_file():
+    if not (p / "cad" / "baski_hazir.stl").is_file():
         try:
             _disa_aktar_durumu(pid)
         except Exception:

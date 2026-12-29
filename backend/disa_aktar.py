@@ -25,7 +25,7 @@ from backend.projeler import json_oku, json_yaz, simdi_iso
 
 VARSAYILAN_TOLERANS = {
     "profil": "qidi_q2_asa",
-    "yazici_malzeme": "Qidi Q2 — ASA",
+    "yazici_malzeme": "Mühendislik Filamenti (ASA)",
     "cekme_xy_yuzde": 0.50,
     "cekme_z_yuzde": 0.20,
     "delik_payi_mm": 0.20,
@@ -35,7 +35,7 @@ VARSAYILAN_TOLERANS = {
 TOLERANS_PROFILLERI = [
     {
         "id": "qidi_q2_asa",
-        "ad": "Qidi Q2 — ASA (Varsayılan)",
+        "ad": "ASA — Mühendislik Filamenti (Varsayılan)",
         "cekme_xy_yuzde": 0.50,
         "cekme_z_yuzde": 0.20,
         "delik_payi_mm": 0.20,
@@ -43,7 +43,7 @@ TOLERANS_PROFILLERI = [
     },
     {
         "id": "qidi_q2_abs",
-        "ad": "Qidi Q2 — ABS",
+        "ad": "ABS — Mühendislik Filamenti",
         "cekme_xy_yuzde": 0.60,
         "cekme_z_yuzde": 0.25,
         "delik_payi_mm": 0.20,
@@ -398,15 +398,16 @@ def proje_zip_olustur(proje_klasoru: Path) -> tuple[bytes, str]:
                 if f.is_file():
                     zf.write(f, f"{kok_ad}/cad/{ad}")
 
-        # 3) Ölçek, cetvel ve temizlenmiş tarama OBJ dosyası
+        # 3) Ölçek, kumpas planı, cetvel ve dokulu/kalibre 3B tarama dosyaları
         tarama_dir = proje_klasoru / "tarama"
         if tarama_dir.is_dir():
-            for ad in ("olcek.json", "cetvel.json", "analiz.json"):
+            for ad in ("olcek.json", "kumpas_plani.json", "cetvel.json", "geometri_analiz.json"):
                 f = tarama_dir / ad
                 if f.is_file():
                     zf.write(f, f"{kok_ad}/tarama/{ad}")
-            for f in sorted(tarama_dir.glob("temiz_*.obj")):
-                zf.write(f, f"{kok_ad}/tarama/{f.name}")
+            for desen in ("kalibre_*.obj", "temiz_*.obj", "*.mtl", "*_tex0.png"):
+                for f in sorted(tarama_dir.glob(desen)):
+                    zf.write(f, f"{kok_ad}/tarama/{f.name}")
 
         # 4) Baskı günlüğü fotoğrafları (varsa)
         bf_dir = proje_klasoru / "baski_fotolar"

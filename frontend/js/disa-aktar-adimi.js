@@ -1,9 +1,9 @@
 /**
- * 5. Baskıya Hazırlama, Tolerans, Deneme Parçası, Baskı Günlüğü, Sürümler ve Dışa Aktar (disa-aktar-adimi.js)
- * - 4. Adımdaki nominal (gerçek kumpas) ölçülerini bozmadan Qidi Q2 / ASA çekme ve delik/pim
- *   geçme toleranslarını dışa aktarma katmanında uygular.
+ * 4. Baskıya Hazırlama, Tolerans, Deneme Parçası, Baskı Günlüğü, Sürümler ve Dışa Aktar (disa-aktar-adimi.js)
+ * - 3. Adımda kumpasla kalibre edilen yüksek detaylı 3B tarama ağının tüm geometrisini koruyarak
+ *   tabanı kapatılmış su geçirmez katı STL (`baski_hazir.stl`) üretir.
  * - Seçili bölge "Deneme Parçası" kesim kutusunu 3D sahnede turuncu yarı saydam kutu olarak canlı gösterir.
- * - Baskı günlüğü (fotoğraflı uyum notları), adlandırılmış sürüm geçmişi ve STL / STEP / ZIP indirme sunar.
+ * - Baskı günlüğü, adlandırılmış sürüm geçmişi ve Yüksek Detaylı STL / Dokulu OBJ / ZIP indirme sunar.
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -34,12 +34,10 @@ export class DisaAktarAdimi {
       // İndirme kartı
       boyutBilgi: $("disa-boyut-bilgi"),
       btnIndirBaskiStl: $("btn-indir-baski-stl"),
-      btnIndirBaskiStep: $("btn-indir-baski-step"),
       denemeIndirSatiri: $("disa-deneme-indir-satiri"),
       btnIndirDenemeStl: $("btn-indir-deneme-stl"),
-      btnIndirDenemeStep: $("btn-indir-deneme-step"),
       btnIndirHamStl: $("btn-indir-ham-stl"),
-      btnIndirPython: $("btn-indir-python"),
+      btnIndirKalibreObj: $("btn-indir-kalibre-obj"),
       btnIndirZip: $("btn-indir-zip"),
 
       // Tolerans kartı
@@ -98,7 +96,7 @@ export class DisaAktarAdimi {
 
   _olaylariBagla() {
     this.el.btnOlcumeDon.addEventListener("click", () => {
-      if (this.projeId) location.hash = `#/proje/${this.projeId}/olcum`;
+      if (this.projeId) location.hash = `#/proje/${this.projeId}/olcek`;
     });
 
     this.el.btnTel.addEventListener("click", () => {
@@ -176,24 +174,26 @@ export class DisaAktarAdimi {
     this.sahne = new THREE.Scene();
     const arka =
       getComputedStyle(document.documentElement).getPropertyValue("--renk-sahne-arkaplan").trim() ||
-      "#14171c";
+      "#13171d";
     this.sahne.background = new THREE.Color(arka);
-    this.kamera = new THREE.PerspectiveCamera(40, 1, 0.01, 5000);
+    this.kamera = new THREE.PerspectiveCamera(38, 1, 0.01, 5000);
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.18;
     this.el.canvasKapsayici.appendChild(this.renderer.domElement);
 
     this.kontroller = new OrbitControls(this.kamera, this.renderer.domElement);
     this.kontroller.enableDamping = true;
     this.kontroller.dampingFactor = 0.08;
 
-    this.sahne.add(new THREE.AmbientLight(0xffffff, 0.85));
-    const l1 = new THREE.DirectionalLight(0xffffff, 1.15);
-    l1.position.set(1.2, 2.0, 1.5);
+    this.sahne.add(new THREE.HemisphereLight(0xf8fafc, 0x334155, 1.15));
+    const l1 = new THREE.DirectionalLight(0xffffff, 1.25);
+    l1.position.set(1.4, 2.2, 1.6);
     this.sahne.add(l1);
-    const l2 = new THREE.DirectionalLight(0xfed7aa, 0.5);
-    l2.position.set(-1.5, 1.0, -1.2);
+    const l2 = new THREE.DirectionalLight(0xfed7aa, 0.6);
+    l2.position.set(-1.6, 1.1, -1.3);
     this.sahne.add(l2);
 
     this.izgara = null;
@@ -274,9 +274,10 @@ export class DisaAktarAdimi {
     geo.computeVertexNormals();
     geo.rotateX(-Math.PI / 2);
     const mat = new THREE.MeshStandardMaterial({
-      color: denemeMi ? 0xfdba74 : 0xe2e8f0,
-      roughness: 0.38,
-      metalness: 0.16,
+      color: denemeMi ? 0xfdba74 : 0xdbe4ef,
+      roughness: 0.4,
+      metalness: 0.14,
+      side: THREE.DoubleSide,
       wireframe: this.telModu,
     });
     this.mesh = new THREE.Mesh(geo, mat);
@@ -315,7 +316,7 @@ export class DisaAktarAdimi {
     const dy = Math.max(0.5, Math.abs(y2 - y1));
     const dz = Math.max(0.5, Math.abs(z2 - z1));
 
-    // build123d (x, y, z) -> rotateX(-PI/2) sonrası Three.js (x, z, -y)
+    // STL Z-yukarı (x, y, z) -> rotateX(-PI/2) sonrası Three.js (x, z, -y)
     const geo = new THREE.BoxGeometry(dx, dz, dy);
     const dolgu = new THREE.Mesh(
       geo,
@@ -379,68 +380,68 @@ export class DisaAktarAdimi {
     this.el.anaIcerik.hidden = false;
     this.el.sagPanel.hidden = false;
 
-    // Ölçü durumu özeti (kırmızı tahmin kaldıysa dürüstçe uyar)
     const oz = veri.olcu_ozeti;
     if (oz) {
       if (oz.tahmin > 0) {
         bildirimYaz(
           this.el.olcuUyari,
-          `Ölçü durumu: ${oz.olculdu}/${oz.toplam} kesin ölçüldü, ${oz.tahmin} ölçü hâlâ kırmızı (tahmin). Tam baskıdan önce aşağıdaki “Seçili Bölge Deneme Parçası” ile hızlı uyum testi basmanız önerilir.`,
+          `Ölçü durumu: ${oz.olculdu}/${oz.toplam} kumpas ölçüsü doğrulandı, ${oz.tahmin} ölçü hâlâ tahmin durumunda. Tam baskıdan önce aşağıdaki “Seçili Bölge Deneme Parçası” ile hızlı uyum testi basabilir veya 3. adımda kalan ölçüleri girebilirsiniz.`,
           "uyari"
         );
       } else {
         bildirimYaz(
           this.el.olcuUyari,
-          `Tüm tahmin ölçüleri tamamlandı (${oz.olculdu} kesin ölçüldü${oz.deneme ? `, ${oz.deneme} baskıyla denenecek` : ""}). Baskıya hazır dosyaları indirebilirsiniz.`,
+          `Tüm kumpas ölçüleri doğrulandı (${oz.olculdu} kesin ölçü${oz.deneme ? `, ${oz.deneme} baskıyla denenecek` : ""}). Yüksek detaylı baskı STL dosyasını indirebilirsiniz.`,
           "basari"
         );
       }
     }
 
-    // Aktif 3D model (deneme parçası kesilmişse onu, yoksa tam baskı modelini göster)
     const deneme = veri.deneme_sonuc;
     const baski = veri.baski_sonuc;
     this.tamSinirlar = baski?.tam_sinirlar || null;
 
     if (deneme) {
-      this.el.aktifModelEtiketi.textContent = `Önizleme: Deneme Parçası (${deneme.boyut_mm.join(" × ")} mm)`;
+      this.el.aktifModelEtiketi.textContent = `Önizleme: Seçili Bölge Deneme Parçası (${deneme.boyut_mm.join(" × ")} mm)`;
       await this._stlSahneyeYukle(deneme.stl_url, true);
     } else {
-      this.el.aktifModelEtiketi.textContent = `Önizleme: Baskıya Hazır Tam Parça (${baski.boyut_mm.join(" × ")} mm)`;
+      this.el.aktifModelEtiketi.textContent = `Önizleme: Baskıya Hazır Yüksek Detaylı Parça (${baski.boyut_mm.join(" × ")} mm)`;
       await this._stlSahneyeYukle(baski.stl_url, false);
     }
 
-    // İndirme bağlantıları
     const taban = `/api/projeler/${this.projeId}/disa-aktar`;
     this.el.btnIndirBaskiStl.href = `${taban}/indir/baski-stl`;
-    this.el.btnIndirBaskiStep.href = `${taban}/indir/baski-step`;
     this.el.btnIndirHamStl.href = `${taban}/indir/ham-stl`;
-    this.el.btnIndirPython.href = `${taban}/indir/python`;
+    this.el.btnIndirKalibreObj.href = `${taban}/indir/kalibre-obj`;
     this.el.btnIndirZip.href = `${taban}/zip`;
 
     this.el.denemeIndirSatiri.hidden = !deneme;
     if (deneme) {
       this.el.btnIndirDenemeStl.href = `${taban}/indir/deneme-stl`;
-      this.el.btnIndirDenemeStep.href = `${taban}/indir/deneme-step`;
     }
 
     const aktifSonuc = deneme || baski;
-    this.el.boyutBilgi.textContent = aktifSonuc
-      ? `${deneme ? "Deneme kutusu" : "Baskı kutusu"}: ${aktifSonuc.boyut_mm[0]} × ${aktifSonuc.boyut_mm[1]} × ${aktifSonuc.boyut_mm[2]} mm • Hacim: ${aktifSonuc.hacim_mm3} mm³`
-      : "";
+    if (aktifSonuc) {
+      const ucgenMetin = aktifSonuc.ucgen_sayisi
+        ? ` • ${ Number(aktifSonuc.ucgen_sayisi).toLocaleString("tr-TR") } üçgen`
+        : "";
+      const suMetin = aktifSonuc.su_gecirmez ? " • Su geçirmez katı STL" : "";
+      this.el.boyutBilgi.textContent = `${deneme ? "Deneme kutusu" : "Baskı kutusu"}: ${aktifSonuc.boyut_mm[0]} × ${aktifSonuc.boyut_mm[1]} × ${aktifSonuc.boyut_mm[2]} mm • Hacim: ${Number(aktifSonuc.hacim_mm3).toLocaleString("tr-TR")} mm³${ucgenMetin}${suMetin}`;
+    } else {
+      this.el.boyutBilgi.textContent = "";
+    }
 
-    // Tolerans formu
     const tol = veri.tolerans;
     this.el.secimProfil.innerHTML = this.profiller
       .map((p) => `<option value="${kacis(p.id)}" ${p.id === tol.profil ? "selected" : ""}>${kacis(p.ad)}</option>`)
       .join("");
-    this.el.girdiMalzeme.value = tol.yazici_malzeme || "Qidi Q2 — ASA";
+    this.el.girdiMalzeme.value = tol.yazici_malzeme || "ASA / ABS";
     this.el.girdiCekmeXy.value = tol.cekme_xy_yuzde;
     this.el.girdiCekmeZ.value = tol.cekme_z_yuzde;
     this.el.girdiDelikPayi.value = tol.delik_payi_mm;
     this.el.girdiPimPayi.value = tol.pim_payi_mm;
     if (!this.el.girdiGunlukMalzeme.value) {
-      this.el.girdiGunlukMalzeme.value = tol.yazici_malzeme || "Qidi Q2 — ASA";
+      this.el.girdiGunlukMalzeme.value = tol.yazici_malzeme || "ASA / ABS";
     }
 
     const farklar = baski?.uygulanan_farklar || [];
@@ -453,13 +454,12 @@ export class DisaAktarAdimi {
               <span>${kacis(f.ad)}</span>
               <span class="deger-kod">${f.nominal_mm} → ${f.baski_mm} mm</span>
             </div>
-            <div class="yardimci-yazi">${kacis(f.neden)} (4. adımdaki gerçek ölçü bozulmadı)</div>
+            <div class="yardimci-yazi">${kacis(f.neden)} (3. adımdaki gerçek kumpas ölçüsü korunur)</div>
           </li>`
           )
           .join("")
-      : `<li class="cetvel-bos">Bu ayarlarda çap telafisi uygulanan delik/pim parametresi yok (yalnızca genel çekme ölçeği aktif).</li>`;
+      : `<li class="cetvel-bos">Bu ayarlarda ek yerel geçme payı uygulanan iç yarık/pim yok (yalnızca genel çekme telafisi aktif).</li>`;
 
-    // Kesim kutusu sınırları
     if (this.tamSinirlar && (kutuSinirlariniSifirla || deneme?.kesim)) {
       const k = deneme?.kesim || this.tamSinirlar;
       this.el.girdiMinX.value = k.min_x;
@@ -472,7 +472,6 @@ export class DisaAktarAdimi {
     this.el.btnTamParcayaDon.hidden = !deneme;
     this._kesimKutusunuGuncelle();
 
-    // Baskı günlüğü
     const gunluk = veri.baski_gunlugu || [];
     const rozetSinif = {
       tam_oturdu: "rozet-olculdu",
@@ -501,7 +500,6 @@ export class DisaAktarAdimi {
           .join("")
       : `<li class="cetvel-bos">Henüz deneme baskısı kaydı yok. İlk baskıdan sonra uyum sonucunu buraya not edin.</li>`;
 
-    // Sürüm geçmişi
     const surumler = veri.surumler || [];
     this.el.surumListesi.innerHTML = surumler.length
       ? surumler
@@ -512,7 +510,7 @@ export class DisaAktarAdimi {
               <span>${kacis(s.etiket)}</span>
               <span class="deger-kod">${s.olculen_sayisi}/${s.toplam_parametre} ölçü</span>
             </div>
-            <div class="yardimci-yazi">${tarihMetni(s.tarih)} • ${s.katman_sayisi} katman</div>
+            <div class="yardimci-yazi">${tarihMetni(s.tarih)}</div>
             ${s.notlar ? `<div class="yardimci-yazi">${kacis(s.notlar)}</div>` : ""}
             <div class="varsayim-dugmeler">
               <button type="button" class="dugme dugme-kucuk" data-surum-yukle="${kacis(s.id)}">Bu Sürüme Dön</button>
@@ -526,12 +524,12 @@ export class DisaAktarAdimi {
 
   async toleransUygula() {
     this.el.btnToleransUygula.disabled = true;
-    bildirimYaz(this.el.bildirim, "Tolerans ve çekme payı uygulanarak baskı modeli üretiliyor...", "bilgi");
+    bildirimYaz(this.el.bildirim, "Tolerans ve çekme payı yüksek detaylı 3B ağa uygulanıyor...", "bilgi");
     try {
       const veri = await istek(`/api/projeler/${this.projeId}/disa-aktar/tolerans`, {
         json: {
           profil: this.el.secimProfil.value,
-          yazici_malzeme: this.el.girdiMalzeme.value.trim() || "Qidi Q2 — ASA",
+          yazici_malzeme: this.el.girdiMalzeme.value.trim() || "ASA / ABS",
           cekme_xy_yuzde: parseFloat(this.el.girdiCekmeXy.value) || 0,
           cekme_z_yuzde: parseFloat(this.el.girdiCekmeZ.value) || 0,
           delik_payi_mm: parseFloat(this.el.girdiDelikPayi.value) || 0,
@@ -539,7 +537,7 @@ export class DisaAktarAdimi {
         },
       });
       await this._ciz(veri, !veri.deneme_sonuc);
-      bildirimYaz(this.el.bildirim, "Baskıya hazır STL ve STEP dosyaları yeni toleranslarla güncellendi.", "basari");
+      bildirimYaz(this.el.bildirim, "Baskıya hazır yüksek detaylı STL dosyası yeni toleranslarla güncellendi.", "basari");
     } catch (err) {
       bildirimYaz(this.el.bildirim, err.message, "hata");
     } finally {
@@ -549,7 +547,7 @@ export class DisaAktarAdimi {
 
   async denemeParcasiKes() {
     this.el.btnDenemeKes.disabled = true;
-    bildirimYaz(this.el.bildirim, "Seçili bölge kesilerek deneme parçası üretiliyor...", "bilgi");
+    bildirimYaz(this.el.bildirim, "Seçili bölge 3B ağdan kesilerek su geçirmez deneme parçası üretiliyor...", "bilgi");
     try {
       const veri = await istek(`/api/projeler/${this.projeId}/disa-aktar/deneme-kes`, {
         json: {
@@ -586,7 +584,7 @@ export class DisaAktarAdimi {
 
   async gunlukEkle() {
     const fd = new FormData();
-    fd.append("malzeme", this.el.girdiGunlukMalzeme.value.trim() || "Qidi Q2 — ASA");
+    fd.append("malzeme", this.el.girdiGunlukMalzeme.value.trim() || "ASA / ABS");
     fd.append("sonuc", this.el.secimGunlukSonuc.value);
     fd.append("ayarlar", this.el.girdiGunlukAyar.value.trim());
     fd.append("notlar", this.el.girdiGunlukNot.value.trim());
@@ -602,7 +600,7 @@ export class DisaAktarAdimi {
       this.el.girdiGunlukNot.value = "";
       this.el.girdiGunlukFoto.value = "";
       await this._ciz(veri, false);
-      bildirimYaz(this.el.bildirim, "Deneme baskısı kaydı günlüğe eklendi (AI sonraki revizyonlarda bu notu da görür).", "basari");
+      bildirimYaz(this.el.bildirim, "Deneme baskısı kaydı günlüğe eklendi.", "basari");
     } catch (err) {
       bildirimYaz(this.el.bildirim, err.message, "hata");
     }
@@ -623,7 +621,7 @@ export class DisaAktarAdimi {
   async surumKaydet() {
     const etiket = this.el.girdiSurumEtiket.value.trim();
     if (!etiket) {
-      bildirimYaz(this.el.bildirim, "Lütfen sürüm için kısa bir ad yazın (örn: v1 — Rulman testi öncesi).", "hata");
+      bildirimYaz(this.el.bildirim, "Lütfen sürüm için kısa bir ad yazın (örn: v1 — İlk kumpas ölçüleri).", "hata");
       return;
     }
     try {
@@ -640,13 +638,13 @@ export class DisaAktarAdimi {
   }
 
   async surumYukle(id) {
-    if (!confirm("Seçilen sürüme dönülsün mü? (Şu anki durumunuz otomatik geri alma geçmişine yedeklenir.)")) return;
+    if (!confirm("Seçilen sürüme dönülsün mü?")) return;
     try {
       const veri = await istek(`/api/projeler/${this.projeId}/surumler/${encodeURIComponent(id)}/yukle`, {
         method: "POST",
       });
       await this._ciz(veri, true);
-      bildirimYaz(this.el.bildirim, "Seçilen sürüm geri yüklendi ve 3D modeller güncellendi.", "basari");
+      bildirimYaz(this.el.bildirim, "Seçilen sürüm geri yüklendi ve baskı STL dosyası güncellendi.", "basari");
     } catch (err) {
       bildirimYaz(this.el.bildirim, err.message, "hata");
     }

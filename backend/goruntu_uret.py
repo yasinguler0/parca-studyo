@@ -508,37 +508,18 @@ def cok_acili_ozet_uret(tarama_klasoru: Path, katsayi: Optional[float], cikti_yo
     else:
         pts = V
 
-    zd = analiz["zemin_duzlemi"]
-    merkez = np.array(zd["merkez"], dtype=np.float64)
-    normal = np.array(zd["normal"], dtype=np.float64)
-    e1 = np.array(zd["e1"], dtype=np.float64)
-    e2 = np.array(zd["e2"], dtype=np.float64)
+    obb = analiz.get("obb_cerceve")
+    if not obb:
+        analiz = taramayi_analiz_et_ve_temizle(tarama_klasoru, zorla=True)
+        obb = analiz["obb_cerceve"]
 
-    U = (pts - merkez) @ e1
-    W = (pts - merkez) @ e2
-    H = (pts - merkez) @ normal
-
-    U_v = (V - merkez) @ e1
-    W_v = (V - merkez) @ e2
-    en_iyi_derece = 0
-    en_iyi_alan = float("inf")
-    for derece in range(180):
-        aci = np.radians(derece)
-        ca, sa = float(np.cos(aci)), float(np.sin(aci))
-        ru = U_v * ca + W_v * sa
-        rw = -U_v * sa + W_v * ca
-        alan = float((ru.max() - ru.min()) * (rw.max() - rw.min()))
-        if alan < en_iyi_alan:
-            en_iyi_alan = alan
-            en_iyi_derece = derece
-
-    aci = np.radians(en_iyi_derece)
-    ca, sa = float(np.cos(aci)), float(np.sin(aci))
-    X = U * ca + W * sa
-    Y = -U * sa + W * ca
-    if float(Y.max() - Y.min()) > float(X.max() - X.min()):
-        X, Y = Y, -X
-    Z = H - (0.0 if analiz["zemin_temizlendi"] else float(H.min()))
+    obb_merkez = np.array(obb["merkez"], dtype=np.float64)
+    R = np.vstack([obb["eksen_x"], obb["eksen_y"], obb["eksen_z"]]).astype(np.float64)
+    min_xyz = np.array(obb["min_xyz"], dtype=np.float64)
+    rel = (pts - obb_merkez) @ R.T - min_xyz
+    X = rel[:, 0]
+    Y = rel[:, 1]
+    Z = rel[:, 2]
 
     _dortlu_birlestir(X, Y, Z, "HEDEF TARAMA", katsayi, cikti_yolu)
 

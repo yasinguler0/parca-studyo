@@ -1,16 +1,16 @@
 /**
- * Uygulama girişi: adres çubuğuna göre (hash yönlendirme) ana ekranı veya proje adımlarını gösterir.
- *   #/                       -> Projeler (ana ekran)
- *   #/proje/<id>/fotograf    -> 1. Fotoğraf
- *   #/proje/<id>/tarama      -> 2. Tarama
- *   #/proje/<id>/olcek       -> 3. Ölçek ve Cetvel
+ * Uygulama girişi: adres çubuğuna göre (hash yönlendirme) ana ekranı veya 4 adımlı proje akışını gösterir.
+ *   #/                          -> Projeler (ana ekran)
+ *   #/proje/<id>/fotograf       -> 1. Fotoğraf
+ *   #/proje/<id>/tarama         -> 2. Tarama
+ *   #/proje/<id>/olcek          -> 3. Ölçek ve 3B Kumpas Kalibrasyonu
+ *   #/proje/<id>/disa-aktar     -> 4. Baskıya Hazırlama ve Dışa Aktar
  */
 import { istek, kacis, tarihMetni, bildirimYaz } from "./api.js";
 import { AnaEkran } from "./ana-ekran.js";
 import { FotografAdimi } from "./fotograf-adimi.js";
 import { TaramaAdimi } from "./tarama-adimi.js";
 import { OlcekAdimi } from "./olcek-adimi.js";
-import { OlcumAdimi } from "./olcum-adimi.js";
 import { DisaAktarAdimi } from "./disa-aktar-adimi.js";
 
 const $ = (id) => document.getElementById(id);
@@ -61,7 +61,6 @@ const adimlar = {
   fotograf: new FotografAdimi(uygulama),
   tarama: new TaramaAdimi(uygulama),
   olcek: new OlcekAdimi(uygulama),
-  olcum: new OlcumAdimi(uygulama),
   "disa-aktar": new DisaAktarAdimi(uygulama),
 };
 let aktifAdim = null;
@@ -72,7 +71,6 @@ function olcekTamamMi(p) {
 }
 
 function varsayilanAdim(p) {
-  if (olcekTamamMi(p)) return "olcum";
   if (p.tarama_var) return "olcek";
   if (p.foto_sayisi > 0) return "tarama";
   return "fotograf";
@@ -110,8 +108,8 @@ function solPaneliCiz() {
   if (!p) return;
   el.adimBaglantilari.forEach((a) => {
     const adim = a.dataset.adim;
-    const taramaEksik = (adim === "olcek" || adim === "olcum" || adim === "disa-aktar") && !p.tarama_var;
-    const olcekEksik = (adim === "olcum" || adim === "disa-aktar") && !olcekTamamMi(p);
+    const taramaEksik = (adim === "olcek" || adim === "disa-aktar") && !p.tarama_var;
+    const olcekEksik = adim === "disa-aktar" && !olcekTamamMi(p);
     const kilitli = taramaEksik || olcekEksik;
     const aktif = adim === uygulama.aktifAdimAdi;
     a.classList.toggle("aktif", aktif);
@@ -122,7 +120,7 @@ function solPaneliCiz() {
       a.removeAttribute("href");
       a.title = taramaEksik
         ? "Önce 2. Tarama adımını tamamlayın"
-        : "Önce 3. Ölçek adımında referans ölçeği kaydedip onaylayın";
+        : "Önce 3. Ölçek ve Kumpas adımında referans ölçeği kaydedip onaylayın";
     } else {
       a.href = `#/proje/${p.id}/${adim}`;
       a.title = "";
@@ -174,8 +172,10 @@ async function rotayiCoz() {
   anaEkran.gizle();
   uygulama.proje = proje;
   let adim = m[2] || varsayilanAdim(proje);
+  // Eski "#/proje/<id>/olcum" bağlantıları birleşik 3. Ölçek ve Kumpas adımına yönlenir
+  if (adim === "olcum") adim = "olcek";
   if (adim === "olcek" && !proje.tarama_var) adim = varsayilanAdim(proje);
-  if ((adim === "olcum" || adim === "disa-aktar") && !olcekTamamMi(proje)) adim = varsayilanAdim(proje);
+  if (adim === "disa-aktar" && !olcekTamamMi(proje)) adim = varsayilanAdim(proje);
   const hedef = `#/proje/${proje.id}/${adim}`;
   if (location.hash !== hedef) history.replaceState(null, "", hedef);
 

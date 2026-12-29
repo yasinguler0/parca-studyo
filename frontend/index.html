@@ -23,7 +23,6 @@
       <div class="marka-metin">
         <div class="uygulama-adi">
           PARÇA STÜDYOSU
-          <span class="gecici-etiket">Geçici Ad</span>
         </div>
         <nav class="ekmek-kirintisi" aria-label="Konum">
           <a href="#/">Projeler</a>
@@ -49,7 +48,7 @@
     <div class="icerik-baslik">
       <div>
         <h1>Projeler</h1>
-        <p>Her parça ayrı bir projede saklanır: fotoğraflar, 3D tarama, ölçek ve ölçümler.</p>
+        <p>Her parça ayrı bir projede saklanır: fotoğraflar, 3D tarama, 3B kumpas kalibrasyonu ve baskıya hazır STL.</p>
       </div>
       <button id="btn-yeni-parca" type="button" class="dugme dugme-ana">+ Yeni Parça</button>
     </div>
@@ -68,9 +67,8 @@
       <nav class="adim-listesi" aria-label="İş akışı adımları">
         <a class="adim-oge" data-adim="fotograf"><span class="adim-sol"><span class="adim-no">1</span> Fotoğraf</span></a>
         <a class="adim-oge" data-adim="tarama"><span class="adim-sol"><span class="adim-no">2</span> Tarama</span></a>
-        <a class="adim-oge" data-adim="olcek"><span class="adim-sol"><span class="adim-no">3</span> Ölçek</span></a>
-        <a class="adim-oge" data-adim="olcum"><span class="adim-sol"><span class="adim-no">4</span> Ölçüm</span></a>
-        <a class="adim-oge" data-adim="disa-aktar"><span class="adim-sol"><span class="adim-no">5</span> Dışa Aktar</span></a>
+        <a class="adim-oge" data-adim="olcek"><span class="adim-sol"><span class="adim-no">3</span> Ölçek &amp; Kumpas</span></a>
+        <a class="adim-oge" data-adim="disa-aktar"><span class="adim-sol"><span class="adim-no">4</span> Baskı &amp; Aktar</span></a>
       </nav>
       <div id="proje-bilgi" class="sol-alt-bilgi"></div>
     </aside>
@@ -103,7 +101,7 @@
       <div class="icerik-baslik">
         <div>
           <h1>2. 3D Tarama</h1>
-          <p>Fotoğraflardan bu Mac'te Apple Object Capture ile 3D model üretilir. İşlem fotoğraf sayısına göre birkaç dakika sürer.</p>
+          <p>Fotoğraflardan bu Mac'te Apple Object Capture ile dokulu 3D model üretilir. İşlem fotoğraf sayısına göre birkaç dakika sürer.</p>
         </div>
       </div>
       <div id="tarama-bildirim" class="bildirim-kutusu" hidden></div>
@@ -130,7 +128,7 @@
             Önce Fotoğraf adımında fotoğraf ekleyin.
           </div>
           <div id="tarama-uyari-mevcut" class="bildirim-kutusu bildirim-uyari" hidden>
-            Bu projede zaten bir tarama var. Yeni tarama başarılı olursa mevcut tarama, ölçek ve cetvel ölçümleri yenisiyle değiştirilir.
+            Bu projede zaten bir tarama var. Yeni tarama başarılı olursa mevcut tarama ve kumpas ölçümleri yenisiyle değiştirilir.
           </div>
           <button id="btn-tarama-baslat" type="button" class="dugme dugme-ana">Taramayı Başlat</button>
           <button id="btn-tarama-iptal" type="button" class="dugme dugme-tehlike" hidden>Taramayı İptal Et</button>
@@ -155,23 +153,28 @@
               <span id="tarama-sonuc-rozet" class="rozet rozet-notr">-</span>
             </div>
             <div id="tarama-sonuc-icerik"></div>
-            <button id="btn-olcege-gec" type="button" class="dugme dugme-ana" hidden>3. Ölçek Adımına Geç →</button>
+            <button id="btn-olcege-gec" type="button" class="dugme dugme-ana" hidden>3. Ölçek ve Kumpas Adımına Geç →</button>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- ---------- 3. ÖLÇEK ---------- -->
+    <!-- ---------- 3. ÖLÇEK VE 3B KUMPAS KALİBRASYONU ---------- -->
     <section id="adim-olcek" class="adim-olcek-duzen" hidden>
       <main class="orta-sahne-bolumu">
         <div class="sahne-baslik-satiri">
           <div>
-            <h1>3. Ölçek ve Cetvel</h1>
+            <h1>3. Ölçek ve 3B Kumpas Kalibrasyonu</h1>
             <p>
-              Sistem altlık kâğıdını ayıklayıp en uzun dış kenarı (A ↔ B) otomatik işaretler. Kumpas ölçüsünü girin;
-              istediğiniz iki nokta arasını Cetvel ile ölçün.
+              Gerçek dokulu 3B model korunur; 3B kumpasın model üzerinde işaretlediği bölgeleri ölçtükçe parça ağının tamamı milimetrik olarak kalibre edilir.
             </p>
             <p id="sahne-istatistik" class="sahne-istatistik"></p>
+          </div>
+          <div class="baslik-eylemler" style="align-items:center">
+            <span id="ai-durum-rozet-olcek" class="rozet rozet-notr">AI kontrol ediliyor</span>
+            <a id="btn-baskiya-gec-ust" class="dugme dugme-ana dugme-kucuk indir-baglanti" hidden>
+              4. Baskı &amp; Dışa Aktar →
+            </a>
           </div>
         </div>
 
@@ -185,18 +188,21 @@
           </div>
 
           <div class="sahne-arac-cubugu sahne-arac-sag" role="toolbar" aria-label="Görünüm modu">
-            <button type="button" class="arac-dugme secili" data-gorunum="dokulu">Dokulu</button>
-            <button type="button" class="arac-dugme" data-gorunum="mat">Mat Gölgeli</button>
+            <button type="button" class="arac-dugme secili" data-gorunum="dokulu">Gerçek Doku</button>
+            <button type="button" class="arac-dugme" data-gorunum="mat">Mat Yüzey</button>
             <button type="button" class="arac-dugme" data-gorunum="tel">Tel Kafes</button>
             <button type="button" class="arac-dugme secili" id="btn-izgara">Izgara</button>
           </div>
 
           <div class="sahne-arac-cubugu sahne-arac-alt-sag" role="toolbar" aria-label="Araçlar">
+            <button type="button" class="arac-dugme" id="btn-tum-olculer-cizgi" title="Kaydedilen tüm kumpas çizgilerini aynı anda göster / gizle">
+              Tüm Çizgiler
+            </button>
             <button type="button" class="arac-dugme secili" id="btn-kagit-gizle" title="Altlık kâğıdını gizle / göster">
               Kâğıt Temizlendi
             </button>
-            <button type="button" class="arac-dugme arac-cetvel" id="btn-cetvel" title="İki nokta arası mesafe ölç (Esc: kapat)">
-              Cetvel
+            <button type="button" class="arac-dugme arac-cetvel" id="btn-cetvel" title="Serbest iki nokta arası mesafe ölç (Esc: kapat)">
+              Serbest Cetvel
             </button>
           </div>
 
@@ -213,235 +219,176 @@
 
       <aside class="sag-panel">
         <div id="olcek-bildirim" class="bildirim-kutusu" hidden></div>
+        <div id="ai-anahtar-uyari-olcek" class="bildirim-kutusu bildirim-uyari" hidden></div>
 
-        <section class="panel-kart">
+        <!-- 1. Ana Referans Ölçeği (A <-> B) -->
+        <section id="kart-referans-olcek" class="panel-kart">
           <div class="kart-baslik">
-            <h2>Sistemin İstediği Ölçü (A ↔ B)</h2>
-            <span id="ab-durum-rozeti" class="rozet rozet-tahmin">Bekleniyor</span>
-          </div>
-          <p class="yardimci-yazi">
-            Sistem parçanın en uzun dış kenarını otomatik seçti. Kumpasla ölçüp girin (gerekirse noktaları elle düzeltin).
-          </p>
-          <div class="nokta-secim-satiri">
-            <button type="button" id="btn-oto-ab" class="dugme dugme-kucuk" title="En uzun dış kenarı otomatik seç">Oto A↔B</button>
-            <button type="button" id="btn-hedef-a" class="dugme dugme-kucuk">Elle A</button>
-            <button type="button" id="btn-hedef-b" class="dugme dugme-kucuk">Elle B</button>
-          </div>
-          <div class="nokta-kutusu"><span class="etiket">Nokta A</span><span id="deger-nokta-a" class="deger">Seçilmedi</span></div>
-          <div class="nokta-kutusu"><span class="etiket">Nokta B</span><span id="deger-nokta-b" class="deger">Seçilmedi</span></div>
-          <div class="bilgi-satiri"><span>Ham ağ mesafesi:</span><span id="deger-ham-mesafe" class="deger-kod">-</span></div>
-          <div class="alan-grubu">
-            <label for="girdi-gercek-mm">Kumpas / Cetvel Ölçüsü (A ↔ B)</label>
-            <div class="girdi-satiri">
-              <input id="girdi-gercek-mm" type="number" min="0.01" step="0.01" placeholder="Örn: 72.00" />
-              <span class="birim-eki">mm</span>
+            <h2>1. Ana Referans Ölçeği (A ↔ B)</h2>
+            <div style="display:flex;align-items:center;gap:6px">
+              <span id="ab-durum-rozeti" class="rozet rozet-tahmin">Bekleniyor</span>
+              <button type="button" id="btn-ab-daralt" class="metin-dugme" hidden>Düzenle</button>
             </div>
           </div>
-          <div class="alan-grubu">
-            <label for="girdi-aciklama">Ölçülen yer</label>
-            <input id="girdi-aciklama" type="text" class="metin-girdi" placeholder="Parça toplam dış uzunluğu" />
+
+          <!-- Ölçek tamamlandığında daraltılmış özet -->
+          <div id="ab-ozet-satiri" class="ab-ozet-satiri" hidden>
+            <span id="ab-ozet-metni" class="deger-kod"></span>
+            <button type="button" id="btn-ab-odakla" class="dugme dugme-kucuk" title="A ↔ B kumpasını 3B modelde göster">
+              A ↔ B Göster
+            </button>
           </div>
-          <button type="button" id="btn-olcek-kaydet" class="dugme dugme-ana" disabled>Kesin Ölçü Olarak Kaydet</button>
-          <button type="button" id="btn-on-olcek-onayla" class="dugme dugme-secili" hidden>
-            ✓ Kareli Altlık Ölçeğini Onayla
-          </button>
-          <button type="button" id="btn-olcume-ilerle" class="dugme dugme-ana" hidden>
-            4. AI Analiz ve Ölçüme Geç →
-          </button>
-          <button type="button" id="btn-olcek-sifirla" class="dugme dugme-kucuk" hidden>Kayıtlı Ölçeği Sıfırla</button>
+
+          <div id="ab-detay-govde" class="alan-grubu" style="gap:8px">
+            <p class="yardimci-yazi">
+              3B modeldeki turuncu dış kumpas çeneleri arasındaki en uzun paralel dış boyu (A ↔ B) kumpasla ölçüp girin.
+            </p>
+            <div id="ab-kumpas-kutusu"></div>
+            <div class="nokta-secim-satiri">
+              <button type="button" id="btn-oto-ab" class="dugme dugme-kucuk" title="En uzun dik dış kenarı otomatik seç">Oto A↔B</button>
+              <button type="button" id="btn-hedef-a" class="dugme dugme-kucuk">Elle A</button>
+              <button type="button" id="btn-hedef-b" class="dugme dugme-kucuk">Elle B</button>
+            </div>
+            <div class="nokta-kutusu"><span class="etiket">Nokta A</span><span id="deger-nokta-a" class="deger">Seçilmedi</span></div>
+            <div class="nokta-kutusu"><span class="etiket">Nokta B</span><span id="deger-nokta-b" class="deger">Seçilmedi</span></div>
+            <div class="bilgi-satiri"><span>Ham ağ açıklığı:</span><span id="deger-ham-mesafe" class="deger-kod">-</span></div>
+            <div class="alan-grubu">
+              <label for="girdi-gercek-mm">Kumpas Ölçüsü (A ↔ B)</label>
+              <div class="girdi-satiri">
+                <input id="girdi-gercek-mm" type="number" min="0.01" step="0.01" placeholder="Örn: 88.00" />
+                <span class="birim-eki">mm</span>
+              </div>
+            </div>
+            <div class="alan-grubu">
+              <label for="girdi-aciklama">Ölçülen yer</label>
+              <input id="girdi-aciklama" type="text" class="metin-girdi" placeholder="Parça toplam dış uzunluğu" />
+            </div>
+            <button type="button" id="btn-olcek-kaydet" class="dugme dugme-ana" disabled>Referans Ölçeği Kaydet</button>
+            <button type="button" id="btn-on-olcek-onayla" class="dugme dugme-secili" hidden>
+              ✓ Kareli Altlık Ön Ölçeğini Onayla
+            </button>
+            <button type="button" id="btn-olcek-sifirla" class="dugme dugme-kucuk dugme-tehlike" hidden>Ölçeği ve Kumpas Planını Sıfırla</button>
+
+            <details class="ic-detay-kutu">
+              <summary class="kod-ozet-baslik">Kareli Altlıktan Ön Ölçek (İsteğe Bağlı)</summary>
+              <p class="yardimci-yazi" style="margin-top:6px">Çekimde kareli kâğıt kullandıysanız bir karenin kenarını girip dokudan ön ölçek çıkarın.</p>
+              <div class="kareli-satir" style="margin-top:6px">
+                <div class="girdi-satiri">
+                  <input id="girdi-kare-mm" type="number" min="1" max="50" step="0.5" value="5" />
+                  <span class="birim-eki">mm / kare</span>
+                </div>
+                <button type="button" id="btn-kareli-hesapla" class="dugme dugme-kucuk">Altlıktan Bul</button>
+              </div>
+            </details>
+          </div>
         </section>
 
-        <section class="panel-kart">
+        <!-- 2. Çok Noktalı 3B Kumpas Kalibrasyonu -->
+        <section id="kart-kumpas-kalibrasyon" class="panel-kart siradaki-kart">
           <div class="kart-baslik">
-            <h2>Cetvel Ölçümleri</h2>
-            <span class="rozet rozet-tahmin">Yaklaşık</span>
+            <h2>2. Bölgesel Kumpas Kalibrasyonu</h2>
+            <span id="olcu-ilerleme-rozet" class="rozet rozet-notr">Ölçek Bekleniyor</span>
+          </div>
+
+          <!-- Ölçek tamamlanmadan kilitli uyarı -->
+          <div id="kumpas-kilit-kutusu" class="bildirim-kutusu bildirim-uyari">
+            Önce yukarıdaki <strong>1. Ana Referans Ölçeğini (A ↔ B)</strong> kaydedip onaylayın. Ölçek tamamlandığında AI bu 3B model üzerinde nereden kaç kumpas ölçüsü alınacağını otomatik belirler.
+          </div>
+
+          <!-- Ölçek tamamlandığında açılan AI Kumpas Planı ve Adım Adım Kumpas Sihirbazı -->
+          <div id="kumpas-aktif-govde" class="alan-grubu" style="gap:8px" hidden>
+            <div class="alan-grubu" style="gap:6px">
+              <input
+                id="girdi-ai-not"
+                type="text"
+                class="metin-girdi"
+                placeholder="İsteğe bağlı ipucu (örn: disk yarığı açıklığı ve kilit silindiri çapı kritik...)"
+              />
+              <button id="btn-kumpas-planla" type="button" class="dugme dugme-ana dugme-kucuk">
+                AI ile Ölçülecek Yerleri 3B Modelde İşaretle
+              </button>
+            </div>
+
+            <div id="olcum-plani-kutusu" class="olcum-plani-kutusu" hidden></div>
+            <div id="denetim-rapor-kutusu" class="bildirim-kutusu" hidden></div>
+            <div id="siradaki-olcu-icerik"></div>
+          </div>
+        </section>
+
+        <!-- 3. Tüm Kumpas Ölçüleri ve Manuel 3B Kumpas Ekleme -->
+        <section id="kart-tum-olculer" class="panel-kart" hidden>
+          <div class="kart-baslik">
+            <h2>Kumpas Ölçü Noktaları</h2>
+            <button type="button" id="btn-manuel-kumpas-ac" class="dugme dugme-kucuk">+ Modelden Ekle</button>
           </div>
           <p class="yardimci-yazi">
-            Cetveli açıp model üzerinde iki noktaya tıklayın. Değerler tarama ağından hesaplanır; kesin ölçü için kumpas kullanın.
+            Bir satıra tıkladığınızda 3B kumpas çeneleri modelin o bölgesine odaklanır.
           </p>
-          <div class="nokta-secim-satiri iki-sutun">
+
+          <div id="manuel-kumpas-formu" class="manuel-kumpas-kutu" hidden>
+            <div class="belirsizlik-ust">
+              <span>Yeni 3B Kumpas Ölçüsü</span>
+              <button type="button" id="btn-manuel-iptal" class="metin-dugme">Kapat</button>
+            </div>
+            <input id="girdi-manuel-ad" type="text" class="metin-girdi" maxlength="80" placeholder="Ölçü adı (örn: Üst Pim Çapı)" />
+            <select id="secim-manuel-kip" class="metin-girdi">
+              <option value="dis_cene">Dış Çene (Dış Boy / Çap / Kalınlık)</option>
+              <option value="ic_cene">İç Çene (Yarık / Delik / İki Yüzey Arası)</option>
+              <option value="derinlik_cubugu">Derinlik Çubuğu (Yarık / Basamak Derinliği)</option>
+            </select>
+            <div id="manuel-nokta-durum" class="bildirim-kutusu bildirim-bilgi">
+              Model üzerinde ölçülecek <strong>1. yüzeye</strong> tıklayın...
+            </div>
+            <div class="girdi-satiri">
+              <input id="girdi-manuel-mm" type="number" min="0.05" step="0.05" placeholder="Gerçek kumpas ölçüsü" />
+              <span class="birim-eki">mm</span>
+            </div>
+            <button type="button" id="btn-manuel-kaydet" class="dugme dugme-ana dugme-kucuk" disabled>
+              Ölçüyü Kaydet ve Ağı Kalibre Et
+            </button>
+          </div>
+
+          <ul id="kumpas-olcu-listesi" class="belirsizlik-listesi"></ul>
+        </section>
+
+        <!-- 4. Serbest 3B Cetvel -->
+        <details class="panel-kart">
+          <summary class="kod-ozet-baslik">Serbest 3B Cetvel (Hızlı Mesafe Kontrolü)</summary>
+          <p class="yardimci-yazi" style="margin-top:6px">
+            Model üzerinde herhangi iki noktaya tıklayarak anlık kuş uçuşu mesafe kontrolü yapın (ağı deforme etmez).
+          </p>
+          <div class="nokta-secim-satiri iki-sutun" style="margin-top:6px">
             <button type="button" id="btn-cetvel-panel" class="dugme dugme-kucuk">Cetveli Aç</button>
             <button type="button" id="btn-cetvel-temizle" class="dugme dugme-kucuk dugme-tehlike">Tümünü Sil</button>
           </div>
-          <ul id="cetvel-listesi" class="cetvel-listesi"></ul>
-        </section>
+          <ul id="cetvel-listesi" class="cetvel-listesi" style="margin-top:8px"></ul>
+        </details>
 
-        <section class="panel-kart">
-          <div class="kart-baslik">
-            <h2>Kareli Altlıktan Ön Ölçek</h2>
-            <span class="rozet rozet-tahmin">Tahmin</span>
-          </div>
-          <p class="yardimci-yazi">Çekimde kareli kâğıt kullandıysanız bir karenin kenarını girip dokudan ön ölçek çıkarın.</p>
-          <div class="kareli-satir">
-            <div class="girdi-satiri">
-              <input id="girdi-kare-mm" type="number" min="1" max="50" step="0.5" value="5" />
-              <span class="birim-eki">mm / kare</span>
-            </div>
-            <button type="button" id="btn-kareli-hesapla" class="dugme dugme-kucuk">Altlıktan Bul</button>
-          </div>
-        </section>
-
-        <section class="panel-kart">
-          <div class="kart-baslik"><h2>Ölçü ve Tahmin Durumu</h2></div>
-          <p class="yardimci-yazi">Kırmızı satırlar henüz tahmindir; ölçüm adımında sistem bunları tek tek sorarak kesinleştirecek.</p>
-          <ul id="belirsizlik-listesi" class="belirsizlik-listesi"></ul>
-        </section>
-      </aside>
-    </section>
-
-    <!-- ---------- 4. ÖLÇÜM VE AI CAD TASLAK ---------- -->
-    <section id="adim-olcum" class="adim-olcek-duzen" hidden>
-      <main class="orta-sahne-bolumu">
-        <div class="sahne-baslik-satiri">
-          <div>
-            <h1>4. AI Taslak ve Ölçüm (Yan Yana Karşılaştırma)</h1>
-            <p>Solda 3D tarama referansı, sağda Gemini + build123d ile üretilen pürüzsüz CAD taslağı.</p>
-          </div>
-          <div class="baslik-eylemler" style="align-items:center">
-            <span id="ai-durum-rozet" class="rozet rozet-notr">Kontrol ediliyor</span>
-            <a id="btn-disa-aktara-gec" class="dugme dugme-ana dugme-kucuk" style="text-decoration:none" hidden>
-              5. Baskı &amp; Dışa Aktar →
-            </a>
-          </div>
-        </div>
-
-        <div id="ai-anahtar-uyari" class="bildirim-kutusu bildirim-uyari" hidden></div>
-        <div id="olcum-bildirim" class="bildirim-kutusu" hidden></div>
-
-        <div class="ai-ust-cubuk">
-          <input
-            id="girdi-ai-not"
-            type="text"
-            class="metin-girdi"
-            placeholder="İsteğe bağlı ipucu (örn: 3 adet kademeli rulman yuvası, üst yüzey düz...)"
-          />
-          <button id="btn-ai-analiz" type="button" class="dugme dugme-ana">
-            AI ile Parçayı Analiz Et ve Taslak Üret
-          </button>
-        </div>
-
-        <div class="ikili-sahne">
-          <div class="sahne-cerceve">
-            <div class="sahne-etiket-kose">Tarama Ağı (Referans)</div>
-            <div id="olcum-sol-canvas" class="mini-canvas"></div>
-          </div>
-          <div class="sahne-cerceve">
-            <div class="sahne-etiket-kose">CAD Taslak (build123d)</div>
-            <div class="sahne-arac-cubugu sahne-arac-sag">
-              <button type="button" class="arac-dugme" id="btn-cad-tel">Tel Kafes</button>
-            </div>
-            <div id="olcum-sag-canvas" class="mini-canvas"></div>
-            <div id="olcum-sag-bos" class="yukleme-katmani">
-              Henüz CAD taslağı yok. Yukarıdan “AI ile Parçayı Analiz Et” düğmesine basın.
-            </div>
-          </div>
-        </div>
-      </main>
-
-      <aside class="sag-panel">
-        <!-- Adım adım kumpas animasyonlu ölçüm rehberi -->
-        <section id="siradaki-olcu-karti" class="panel-kart siradaki-kart" hidden>
-          <div class="kart-baslik">
-            <h2>Sıradaki Ölçü</h2>
-            <span id="olcu-ilerleme-rozet" class="rozet rozet-tahmin">-</span>
-          </div>
-          <div id="olcum-plani-kutusu" class="olcum-plani-kutusu" hidden></div>
-          <div id="denetim-rapor-kutusu" class="bildirim-kutusu" hidden></div>
-          <div id="siradaki-olcu-icerik"></div>
-        </section>
-
-        <!-- Bozmadan katmanlı düzeltme -->
-        <section id="katman-karti" class="panel-kart" hidden>
-          <div class="kart-baslik">
-            <h2>Özellik Katmanları (Bozmadan Düzelt)</h2>
-          </div>
-          <p class="yardimci-yazi">
-            Önceki katmanlar kilitlidir. Yeni bir özellik (ör. rulman basamağı) eklediğinizde veya tek
-            katmanı düzelttiğinizde diğer yerler bozulmaz.
-          </p>
-          <div id="hedef-katman-notu" class="bildirim-kutusu bildirim-bilgi" hidden></div>
-          <textarea
-            id="girdi-revize"
-            rows="2"
-            class="metin-girdi"
-            placeholder="Örn: 3 deliğin üstüne 22 mm çapında, 5 mm derinliğinde rulman basamağı ekle"
-          ></textarea>
-          <div class="nokta-secim-satiri iki-sutun">
-            <button id="btn-revize-uygula" type="button" class="dugme dugme-ana dugme-kucuk">
-              Bozmadan Ekle / Düzelt
-            </button>
-            <button id="btn-cad-geri-al" type="button" class="dugme dugme-kucuk" disabled>
-              ↩ Geri Al
-            </button>
-          </div>
-          <button id="btn-revize-iptal" type="button" class="dugme dugme-kucuk" hidden>
-            Hedefi Temizle
-          </button>
-          <ul id="katman-listesi" class="belirsizlik-listesi"></ul>
-        </section>
-
-        <!-- CAD - Tarama fark kontrolü -->
-        <section id="sapma-karti" class="panel-kart" hidden>
-          <div class="kart-baslik">
-            <h2>CAD – Tarama Fark Kontrolü</h2>
-            <span id="sapma-rozet" class="rozet rozet-notr">-</span>
-          </div>
-          <div id="sapma-icerik" class="yardimci-yazi"></div>
-        </section>
-
-        <section id="ai-ozet-karti" class="panel-kart" hidden>
-          <div class="kart-baslik"><h2>Parça Özeti</h2></div>
-          <p id="ai-ozet-metin" class="yardimci-yazi"></p>
-          <div id="ai-ozet-boyut" class="deger-kod" style="font-size: 12px"></div>
-        </section>
-
-        <section id="ai-varsayim-karti" class="panel-kart" hidden>
-          <div class="kart-baslik"><h2>Varsayımlar (İsteğe Bağlı)</h2></div>
-          <p class="yardimci-yazi">Eşit olmayan özelliklerde “Hayır, ayrı ölçeceğim” deyin; tüm parametreler zaten bağımsızdır.</p>
-          <ul id="ai-varsayim-listesi" class="belirsizlik-listesi"></ul>
-        </section>
-
-        <section id="ai-param-karti" class="panel-kart" hidden>
-          <div class="kart-baslik"><h2>Tüm Bağımsız Parametreler</h2></div>
-          <p class="yardimci-yazi">Ölçtüğünüz her değerde sağdaki 3D CAD modeli yerelde anında güncellenir.</p>
-          <ul id="ai-param-listesi" class="belirsizlik-listesi"></ul>
-        </section>
-
+        <!-- 5. Ekipmanlarım -->
         <details id="ekipman-karti" class="panel-kart">
           <summary class="kod-ozet-baslik">Ekipmanlarım (Ölçüm Aletlerim)</summary>
-          <p class="yardimci-yazi" style="margin-top: 6px">İşaretli aletlere göre ölçüm yöntemi önerilir.</p>
+          <p class="yardimci-yazi" style="margin-top:6px">İşaretli aletlere göre ölçüm yöntemi önerilir.</p>
           <div id="ekipman-listesi" class="ekipman-listesi"></div>
-        </details>
-
-        <details id="ai-kod-karti" class="panel-kart" hidden>
-          <summary class="kod-ozet-baslik">AI Bağlam Denetimi, Görseller ve build123d Kodu</summary>
-          <div id="ai-baglam-ozeti" class="yardimci-yazi" style="margin-top:8px"></div>
-          <div class="ikili-gorsel-onizleme">
-            <img id="ai-ozet-gorsel" class="ozet-gorsel-onizleme" alt="Hedef tarama 4 açılı" hidden />
-            <img id="ai-cad-gorsel" class="ozet-gorsel-onizleme" alt="Mevcut CAD 4 açılı" hidden />
-          </div>
-          <pre id="ai-kod-icerik" class="gunluk-kutusu"></pre>
         </details>
       </aside>
     </section>
 
-    <!-- ---------- 5. BASKIYA HAZIRLAMA VE DIŞA AKTAR ---------- -->
+    <!-- ---------- 4. BASKIYA HAZIRLAMA VE DIŞA AKTAR ---------- -->
     <section id="adim-disa-aktar" class="adim-olcek-duzen" hidden>
       <div id="disa-bos-durum" class="bos-durum" style="grid-column: 1 / -1; align-self: center" hidden>
-        <h2>Henüz CAD Taslağı Yok</h2>
-        <p>Baskı toleransı uygulamak ve STL/STEP dışa aktarmak için önce 4. Ölçüm adımında CAD taslağını oluşturun.</p>
+        <h2>Önce Ölçek ve Kumpas Kalibrasyonunu Tamamlayın</h2>
+        <p>Baskıya hazır yüksek detaylı STL üretmek için 3. Ölçek ve Kumpas adımında parçayı ölçekleyin.</p>
         <button id="btn-disa-olcume-don" type="button" class="dugme dugme-ana" style="margin-top:12px">
-          ← 4. Ölçüm Adımına Dön
+          ← 3. Ölçek ve Kumpas Adımına Dön
         </button>
       </div>
 
       <main id="disa-ana-icerik" class="orta-sahne-bolumu">
         <div class="sahne-baslik-satiri">
           <div>
-            <h1>5. Baskıya Hazırlama, Tolerans ve Dışa Aktar</h1>
+            <h1>4. Baskıya Hazırlama, Tolerans ve Dışa Aktar</h1>
             <p>
-              4. adımdaki gerçek kumpas ölçüleri korunur; Qidi Q2 / ASA çekme ve delik-pim geçme payları yalnızca
-              baskı dosyasına uygulanır.
+              3. adımda kumpasla kalibre edilen yüksek detaylı 3B modelin tüm yüzey geometrisi korunur; tabanı kapatılıp su geçirmez katı STL olarak yazıcı toleranslarıyla üretilir.
             </p>
           </div>
         </div>
@@ -450,7 +397,7 @@
         <div id="disa-bildirim" class="bildirim-kutusu" style="margin-bottom:8px" hidden></div>
 
         <div class="sahne-cerceve">
-          <div id="disa-aktif-etiket" class="sahne-etiket-kose">Önizleme: Baskıya Hazır Model</div>
+          <div id="disa-aktif-etiket" class="sahne-etiket-kose">Önizleme: Baskıya Hazır Yüksek Detaylı Model</div>
           <div class="sahne-arac-cubugu sahne-arac-alt-sol" role="toolbar" aria-label="Kamera açıları">
             <button type="button" class="arac-dugme" data-disa-kamera="izometrik">İzometrik</button>
             <button type="button" class="arac-dugme" data-disa-kamera="ust">Üst</button>
@@ -470,25 +417,23 @@
         <section class="panel-kart siradaki-kart">
           <div class="kart-baslik">
             <h2>Dosyaları Dışa Aktar</h2>
-            <span class="rozet rozet-olculdu">STL • STEP • ZIP</span>
+            <span class="rozet rozet-olculdu">Yüksek Detay STL • OBJ • ZIP</span>
           </div>
           <div id="disa-boyut-bilgi" class="deger-kod" style="font-size:12px"></div>
           <div class="indir-izgara">
             <a id="btn-indir-baski-stl" class="dugme dugme-ana indir-baglanti" download>⬇ Baskıya Hazır STL</a>
-            <a id="btn-indir-baski-step" class="dugme indir-baglanti" download>⬇ Baskıya Hazır STEP</a>
+            <a id="btn-indir-ham-stl" class="dugme indir-baglanti" download title="Toleranssız tam kumpas ölçüsü">⬇ Tam Ölçü STL</a>
           </div>
-          <div id="disa-deneme-indir-satiri" class="indir-izgara" hidden>
-            <a id="btn-indir-deneme-stl" class="dugme dugme-secili indir-baglanti" download>✂ Deneme Parçası STL</a>
-            <a id="btn-indir-deneme-step" class="dugme indir-baglanti" download>✂ Deneme STEP</a>
+          <div id="disa-deneme-indir-satiri" class="indir-izgara tek-sutun" hidden>
+            <a id="btn-indir-deneme-stl" class="dugme dugme-secili indir-baglanti" download>✂ Seçili Bölge Deneme Parçası STL</a>
           </div>
-          <div class="indir-izgara uclu">
-            <a id="btn-indir-ham-stl" class="dugme dugme-kucuk indir-baglanti" download title="Toleranssız tam kumpas ölçüsü">Tam Ölçü STL</a>
-            <a id="btn-indir-python" class="dugme dugme-kucuk indir-baglanti" download title="Katmanlı build123d kodu">Python (.py)</a>
-            <a id="btn-indir-zip" class="dugme dugme-kucuk indir-baglanti" download title="Tüm proje arşivi">Proje ZIP</a>
+          <div class="indir-izgara">
+            <a id="btn-indir-kalibre-obj" class="dugme dugme-kucuk indir-baglanti" download title="Kalibre edilmiş renkli dokulu 3B model">Dokulu Model (.obj)</a>
+            <a id="btn-indir-zip" class="dugme dugme-kucuk indir-baglanti" download title="Tüm proje arşivi">Proje Arşivi (.zip)</a>
           </div>
         </section>
 
-        <!-- 2. Qidi Q2 / ASA Tolerans ve Çekme Payı -->
+        <!-- 2. Yazıcı ve Malzeme Toleransı -->
         <section class="panel-kart">
           <div class="kart-baslik">
             <h2>Yazıcı ve Malzeme Toleransı</h2>
@@ -517,7 +462,7 @@
               </div>
             </div>
             <div class="alan-grubu">
-              <label for="girdi-delik-payi">İç Delik / Yuva Payı</label>
+              <label for="girdi-delik-payi">İç Yarık / Delik Payı</label>
               <div class="girdi-satiri">
                 <input id="girdi-delik-payi" type="number" step="0.05" min="-2" max="5" value="0.20" />
                 <span class="birim-eki">mm</span>
@@ -532,7 +477,7 @@
             </div>
           </div>
           <button id="btn-tolerans-uygula" type="button" class="dugme dugme-ana dugme-kucuk">
-            Toleransı Uygula ve Baskı Modelini Güncelle
+            Toleransı Uygula ve Baskı STL'ini Güncelle
           </button>
           <ul id="tolerans-fark-listesi" class="belirsizlik-listesi"></ul>
         </section>
@@ -544,7 +489,7 @@
             <span class="rozet rozet-vurgu">Hızlı Test</span>
           </div>
           <p class="yardimci-yazi">
-            Tüm parçayı basmadan önce sadece tek bir rulman yuvasını veya klips bölgesini kesip birkaç dakikada test edin.
+            Tüm parçayı basmadan önce yalnızca yarık, delik veya geçme bölgesini kesip birkaç dakikada uyum testi basın.
           </p>
           <div class="kesim-hizli-satir">
             <button type="button" class="dugme dugme-kucuk" data-kesim-bolge="sol">Sol Bölge</button>
@@ -594,18 +539,18 @@
             <h2>Baskı Günlüğü</h2>
           </div>
           <p class="yardimci-yazi">
-            Deneme baskılarının nasıl oturduğunu kaydedin. AI sonraki revizyonlarda bu günlük notlarını da okur.
+            Deneme baskılarının nasıl oturduğunu kaydedin; sonraki denetimlerde bu notlar da dikkate alınır.
           </p>
           <form id="form-baski-gunlugu" class="alan-grubu" style="gap:8px">
-            <input id="gunluk-malzeme" type="text" class="metin-girdi" placeholder="Yazıcı / Filament (örn: Qidi Q2 — ASA)" />
+            <input id="gunluk-malzeme" type="text" class="metin-girdi" placeholder="Yazıcı / Filament (örn: ASA / PETG)" />
             <select id="gunluk-sonuc" class="metin-girdi">
               <option value="tam_oturdu">Tam oturdu</option>
-              <option value="siki">Sıkı geldi (delik dar / pim kalın)</option>
-              <option value="gevsek">Gevşek kaldı (delik geniş / pim ince)</option>
+              <option value="siki">Sıkı geldi (yarık/delik dar veya pim kalın)</option>
+              <option value="gevsek">Gevşek kaldı (yarık/delik geniş veya pim ince)</option>
               <option value="olmadi">Uymadı / yeniden ölçülecek</option>
             </select>
-            <input id="gunluk-ayarlar" type="text" class="metin-girdi" placeholder="İsteğe bağlı dilimleyici ayarı (örn: 0.2mm katman, 4 duvar, 260°C)" />
-            <textarea id="gunluk-notlar" rows="2" class="metin-girdi" placeholder="Örn: Orta 608 rulman tatlı-sıkı geçti, dış boy tam 72.0 mm çıktı"></textarea>
+            <input id="gunluk-ayarlar" type="text" class="metin-girdi" placeholder="İsteğe bağlı dilimleyici ayarı (örn: 0.2mm katman, 4 duvar)" />
+            <textarea id="gunluk-notlar" rows="2" class="metin-girdi" placeholder="Örn: Yarık tatlı-sıkı geçti, dış boy tam ölçüde çıktı"></textarea>
             <div class="alan-grubu">
               <label for="gunluk-foto">Baskı fotoğrafı <span class="etiket-opsiyonel">(isteğe bağlı)</span></label>
               <input id="gunluk-foto" type="file" accept="image/*,.heic,.heif" class="metin-girdi" style="font-size:12px" />
@@ -635,18 +580,18 @@
       <h2>Yeni Parça</h2>
       <div class="alan-grubu">
         <label for="girdi-proje-adi">Parça adı</label>
-        <input id="girdi-proje-adi" class="metin-girdi" maxlength="80" placeholder="Örn: XMAX 2014-2017 sol torpido mandalı" required />
+        <input id="girdi-proje-adi" class="metin-girdi" maxlength="80" placeholder="Örn: Ön disk kilidi gövdesi / kapak mandalı" required />
       </div>
       <div class="alan-grubu">
         <label for="girdi-proje-aciklama">
-          Parça açıklaması / çalışma şekli <span class="etiket-opsiyonel">(AI bu bilgiyi kullanır)</span>
+          Parça açıklaması / çalışma şekli <span class="etiket-opsiyonel">(AI bu bilgiyi okur)</span>
         </label>
         <textarea
           id="girdi-proje-aciklama"
           class="metin-girdi"
           rows="3"
           maxlength="500"
-          placeholder="Örn: İki yanda dönme pimi, uçta kilit tırnağı, altta yay yuvası olan plastik torpido mandalı"
+          placeholder="Örn: Ortada disk geçiş yarığı, yanda silindirik kilit yuvası ve üst pim deliği bulunan gövde"
         ></textarea>
       </div>
       <div class="modal-eylemler">
@@ -666,14 +611,14 @@
       </div>
       <div class="alan-grubu">
         <label for="girdi-duzenle-aciklama">
-          Parça açıklaması / çalışma şekli <span class="etiket-opsiyonel">(AI analiz ve revizyonda okur)</span>
+          Parça açıklaması / çalışma şekli <span class="etiket-opsiyonel">(AI kumpas planında okur)</span>
         </label>
         <textarea
           id="girdi-duzenle-aciklama"
           class="metin-girdi"
           rows="3"
           maxlength="500"
-          placeholder="Örn: Parçanın nereye oturduğu, delik/rulman/klips görevi veya önemli detaylar..."
+          placeholder="Örn: Parçanın nereye oturduğu, yarık/delik/pim görevi veya kritik ölçüler..."
         ></textarea>
       </div>
       <div class="modal-eylemler">

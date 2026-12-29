@@ -1464,3 +1464,70 @@ a.adim-oge:not(.pasif):hover {
 .kumpas-ok-nabiz {
   animation: kumpasNabiz 1.4s ease-in-out infinite;
 }
+
+/* --- Birleşik 3. Ölçek ve 3B Kumpas Kalibrasyonu --- */
+.ab-ozet-satiri {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--bosluk-2);
+  padding: 7px 10px;
+  background: var(--durum-olculdu-zemin);
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  border-radius: var(--ose-kucuk);
+}
+
+.ab-ozet-satiri[hidden],
+#ab-detay-govde[hidden],
+#kumpas-aktif-govde[hidden],
+#manuel-kumpas-formu[hidden],
+#disa-deneme-indir-satiri[hidden] {
+  display: none;
+}
+
+.ic-detay-kutu {
+  padding: 8px 10px;
+  background: rgba(15, 18, 23, 0.45);
+  border: 1px solid var(--renk-kenarlik-hafif);
+  border-radius: var(--ose-kucuk);
+}
+
+.kumpas-liste-oge {
+  background: var(--renk-zemin-girdi);
+  border: 1px solid var(--renk-kenarlik);
+  border-radius: var(--ose-kucuk);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.kumpas-liste-oge:hover {
+  border-color: var(--renk-yazi-soluk);
+}
+
+.kumpas-liste-oge.aktif-olcu-satiri {
+  border-color: var(--renk-vurgu);
+  background: rgba(249, 115, 22, 0.11);
+}
+
+.manuel-kumpas-kutu {
+  background: rgba(15, 18, 23, 0.65);
+  border: 1px solid var(--renk-vurgu-kenar);
+  border-radius: var(--ose-orta);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.indir-izgara.tek-sutun {
+  grid-template-columns: 1fr;
+}
+
+.sahne-etiketi.etiket-yesil {
+  border-color: rgba(34, 197, 94, 0.65);
+  color: #86efac;
+}
