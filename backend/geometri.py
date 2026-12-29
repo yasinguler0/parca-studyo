@@ -27,14 +27,17 @@ from PIL import Image
 ANALIZ_DOSYA_ADI = "geometri_analiz.json"
 TEMIZ_ONEK = "temiz_"
 KALIBRE_ONEK = "kalibre_"
+ONARILMIS_ONEK = "onarilmis_"
 
 
 def kaynak_obj_bul(klasor: Path) -> Optional[Path]:
-    """Temizlenmiş ve kalibre edilmiş türev dosyalar dışındaki asıl tarama .obj dosyasını döndürür."""
+    """Temizlenmiş, onarılmış ve kalibre edilmiş türev dosyalar dışındaki asıl tarama .obj dosyasını döndürür."""
     adaylar = sorted(
         p
         for p in klasor.glob("*.obj")
-        if not p.name.startswith(TEMIZ_ONEK) and not p.name.startswith(KALIBRE_ONEK)
+        if not p.name.startswith(TEMIZ_ONEK)
+        and not p.name.startswith(KALIBRE_ONEK)
+        and not p.name.startswith(ONARILMIS_ONEK)
     )
     if adaylar:
         return adaylar[0]

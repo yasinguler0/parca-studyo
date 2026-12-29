@@ -65,6 +65,7 @@ def tarama_obj_var_mi(klasor: Path) -> bool:
         f.suffix.lower() == ".obj"
         and not f.name.startswith(TEMIZ_ONEK)
         and not f.name.startswith("kalibre_")
+        and not f.name.startswith("onarilmis_")
         for f in klasor.iterdir()
     )
 

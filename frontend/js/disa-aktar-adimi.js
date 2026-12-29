@@ -8,6 +8,8 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
+import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
+import { MTLLoader } from "three/addons/loaders/MTLLoader.js";
 import { istek, kacis, tarihMetni, bildirimYaz } from "./api.js";
 
 const $ = (id) => document.getElementById(id);
@@ -27,6 +29,8 @@ export class DisaAktarAdimi {
       // 3D Sahne
       canvasKapsayici: $("disa-canvas"),
       aktifModelEtiketi: $("disa-aktif-etiket"),
+      btnRenkli: $("btn-disa-renkli"),
+      btnMatStl: $("btn-disa-mat-stl"),
       btnTel: $("btn-disa-tel"),
       btnKutuGoster: $("btn-disa-kutu-goster"),
       kameraDugmeleri: document.querySelectorAll("[data-disa-kamera]"),
@@ -82,6 +86,7 @@ export class DisaAktarAdimi {
     this.veri = null;
     this.profiller = [];
     this.tamSinirlar = null;
+    this.renkliMod = true;
     this.telModu = false;
     this.kutuGorunur = false;
     this.sahneKuruldu = false;
@@ -99,10 +104,32 @@ export class DisaAktarAdimi {
       if (this.projeId) location.hash = `#/proje/${this.projeId}/olcek`;
     });
 
+    this.el.btnRenkli?.addEventListener("click", async () => {
+      if (this.renkliMod) return;
+      this.renkliMod = true;
+      this.el.btnRenkli.classList.add("secili");
+      this.el.btnMatStl?.classList.remove("secili");
+      if (this.veri) await this._aktifModeliSahneyeYukle(this.veri);
+    });
+
+    this.el.btnMatStl?.addEventListener("click", async () => {
+      if (!this.renkliMod) return;
+      this.renkliMod = false;
+      this.el.btnMatStl.classList.add("secili");
+      this.el.btnRenkli?.classList.remove("secili");
+      if (this.veri) await this._aktifModeliSahneyeYukle(this.veri);
+    });
+
     this.el.btnTel.addEventListener("click", () => {
       this.telModu = !this.telModu;
       this.el.btnTel.classList.toggle("secili", this.telModu);
-      if (this.mesh?.material) this.mesh.material.wireframe = this.telModu;
+      if (this.mesh) {
+        this.mesh.traverse((c) => {
+          if (!c.isMesh) return;
+          const mats = Array.isArray(c.material) ? c.material : [c.material];
+          mats.forEach((m) => m && (m.wireframe = this.telModu));
+        });
+      }
     });
 
     this.el.btnKutuGoster.addEventListener("click", () => {
@@ -188,13 +215,16 @@ export class DisaAktarAdimi {
     this.kontroller.enableDamping = true;
     this.kontroller.dampingFactor = 0.08;
 
-    this.sahne.add(new THREE.HemisphereLight(0xf8fafc, 0x334155, 1.15));
-    const l1 = new THREE.DirectionalLight(0xffffff, 1.25);
+    this.sahne.add(new THREE.HemisphereLight(0xf8fafc, 0x475569, 1.45));
+    const l1 = new THREE.DirectionalLight(0xffffff, 1.35);
     l1.position.set(1.4, 2.2, 1.6);
     this.sahne.add(l1);
-    const l2 = new THREE.DirectionalLight(0xfed7aa, 0.6);
+    const l2 = new THREE.DirectionalLight(0xe0f2fe, 0.8);
     l2.position.set(-1.6, 1.1, -1.3);
     this.sahne.add(l2);
+    const l3 = new THREE.DirectionalLight(0xfef3c7, 0.5);
+    l3.position.set(0.5, -1.4, 2.0);
+    this.sahne.add(l3);
 
     this.izgara = null;
     new ResizeObserver(() => this._boyutla()).observe(this.el.canvasKapsayici);
@@ -259,6 +289,98 @@ export class DisaAktarAdimi {
     }
   }
 
+  async _aktifModeliSahneyeYukle(veri) {
+    const deneme = veri.deneme_sonuc;
+    const baski = veri.baski_sonuc;
+    const renkli = veri.renkli_model;
+
+    // Bölgesel deneme kesimi aktifse kesilen katı STL'i, tam parçada ise seçime göre Gerçek Renkli Dokulu OBJ veya Katı STL'i göster!
+    if (deneme) {
+      this.el.aktifModelEtiketi.textContent = `Önizleme: Seçili Bölge Deneme Parçası (${deneme.boyut_mm.join(" × ")} mm)`;
+      await this._stlSahneyeYukle(deneme.stl_url, true);
+      return;
+    }
+    if (this.renkliMod && renkli?.obj_url) {
+      this.el.aktifModelEtiketi.textContent = `Önizleme: Onarılmış Gerçek Renkli Model (${baski.boyut_mm.join(" × ")} mm)`;
+      await this._renkliObjSahneyeYukle(renkli, baski);
+    } else {
+      this.el.aktifModelEtiketi.textContent = `Önizleme: Baskıya Hazır Katı STL (${baski.boyut_mm.join(" × ")} mm)`;
+      await this._stlSahneyeYukle(baski.stl_url, false);
+    }
+  }
+
+  async _renkliObjSahneyeYukle(renkli, baski) {
+    if (this.mesh) {
+      this.sahne.remove(this.mesh);
+      this.mesh = null;
+    }
+    if (this.izgara) {
+      this.sahne.remove(this.izgara);
+      this.izgara = null;
+    }
+    const objYukleyici = new OBJLoader();
+    if (renkli.mtl_url) {
+      const mtl = new MTLLoader();
+      mtl.setResourcePath(renkli.dosya_taban_url);
+      const mats = await mtl.loadAsync(renkli.mtl_url);
+      mats.preload();
+      objYukleyici.setMaterials(mats);
+    }
+    const nesne = await objYukleyici.loadAsync(renkli.obj_url);
+    nesne.traverse((c) => {
+      if (!c.isMesh) return;
+      if (c.geometry && !c.geometry.attributes.normal) c.geometry.computeVertexNormals();
+      const duzelt = (m) => {
+        if (!m) return;
+        if (m.color) m.color.setHex(0xffffff);
+        if (m.specular) m.specular.setHex(0x1e293b);
+        if (typeof m.shininess === "number") m.shininess = 18;
+        if (m.map) m.map.colorSpace = THREE.SRGBColorSpace;
+        m.side = THREE.DoubleSide;
+        m.wireframe = this.telModu;
+      };
+      if (Array.isArray(c.material)) c.material.forEach(duzelt);
+      else duzelt(c.material);
+    });
+
+    // Masa normaline göre düz çevir ve STL ile birebir aynı milimetre ölçeğine/konumuna hizala (kesim kutusu tam otursun!)
+    const kapsayiciGrup = new THREE.Group();
+    const yv = Array.isArray(renkli.yukari_vektor) && renkli.yukari_vektor.length === 3
+      ? new THREE.Vector3(...renkli.yukari_vektor).normalize()
+      : new THREE.Vector3(0, 1, 0);
+    nesne.quaternion.setFromUnitVectors(yv, new THREE.Vector3(0, 1, 0));
+    kapsayiciGrup.add(nesne);
+    kapsayiciGrup.updateMatrixWorld(true);
+
+    const hamKutu = new THREE.Box3().setFromObject(kapsayiciGrup);
+    const hamBoy = new THREE.Vector3();
+    hamKutu.getSize(hamBoy);
+    const hedefYuk = Number(baski?.boyut_mm?.[2]) || 30;
+    const mmOlcek = hamBoy.y > 1e-6 ? hedefYuk / hamBoy.y : 1.0;
+    kapsayiciGrup.scale.setScalar(mmOlcek);
+    kapsayiciGrup.updateMatrixWorld(true);
+
+    const olcekliKutu = new THREE.Box3().setFromObject(kapsayiciGrup);
+    const oMerkez = new THREE.Vector3();
+    olcekliKutu.getCenter(oMerkez);
+    kapsayiciGrup.position.set(-oMerkez.x, -olcekliKutu.min.y, -oMerkez.z);
+    kapsayiciGrup.updateMatrixWorld(true);
+
+    this.mesh = kapsayiciGrup;
+    this.sahne.add(this.mesh);
+
+    const sonKutu = new THREE.Box3().setFromObject(this.mesh);
+    const sonBoy = new THREE.Vector3();
+    sonKutu.getCenter(this.merkez);
+    sonKutu.getSize(sonBoy);
+    this.yaricap = Math.max(sonBoy.x, sonBoy.y, sonBoy.z, 5) * 0.55;
+
+    this.izgara = new THREE.GridHelper(this.yaricap * 3.6, 18, 0x3b4252, 0x232832);
+    this.izgara.position.set(this.merkez.x, sonKutu.min.y - 0.15, this.merkez.z);
+    this.sahne.add(this.izgara);
+
+    this._kameraAyarla("izometrik");
+  }
   async _stlSahneyeYukle(stlUrl, denemeMi) {
     if (this.mesh) {
       this.sahne.remove(this.mesh);
@@ -400,14 +522,9 @@ export class DisaAktarAdimi {
     const deneme = veri.deneme_sonuc;
     const baski = veri.baski_sonuc;
     this.tamSinirlar = baski?.tam_sinirlar || null;
-
-    if (deneme) {
-      this.el.aktifModelEtiketi.textContent = `Önizleme: Seçili Bölge Deneme Parçası (${deneme.boyut_mm.join(" × ")} mm)`;
-      await this._stlSahneyeYukle(deneme.stl_url, true);
-    } else {
-      this.el.aktifModelEtiketi.textContent = `Önizleme: Baskıya Hazır Yüksek Detaylı Parça (${baski.boyut_mm.join(" × ")} mm)`;
-      await this._stlSahneyeYukle(baski.stl_url, false);
-    }
+    this.el.btnRenkli?.classList.toggle("secili", this.renkliMod && !deneme);
+    this.el.btnMatStl?.classList.toggle("secili", !this.renkliMod || Boolean(deneme));
+    await this._aktifModeliSahneyeYukle(veri);
 
     const taban = `/api/projeler/${this.projeId}/disa-aktar`;
     this.el.btnIndirBaskiStl.href = `${taban}/indir/baski-stl`;

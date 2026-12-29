@@ -12,6 +12,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
 import { MTLLoader } from "three/addons/loaders/MTLLoader.js";
 import { istek, kacis, bildirimYaz } from "./api.js";
+import { gercekciKumpas3BOlustur } from "./kumpas-3b.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -132,6 +133,7 @@ export class OlcekAdimi {
     this.fareNDC = new THREE.Vector2();
     this.geciciV = new THREE.Vector3();
     this.ortaGecici = new THREE.Vector3();
+    this.aktifKumpasLcdGuncelle = null;
     this.aktifEtiketBilgisi = { p1: null, p2: null, orta: null, e1: "", e2: "", eOrta: "", kip: "dis_cene" };
 
     this._olaylariBagla();
@@ -333,7 +335,11 @@ export class OlcekAdimi {
     });
 
     this.el.girdiMm.addEventListener("input", () => {
-      this._kumpasSvgCanliGuncelle("ab", parseFloat(this.el.girdiMm.value));
+      const vMm = parseFloat(this.el.girdiMm.value);
+      this._kumpasSvgCanliGuncelle("ab", vMm);
+      if (this.durum.aktifSahneModu === "AB" && this.aktifKumpasLcdGuncelle && Number.isFinite(vMm) && vMm > 0) {
+        this.aktifKumpasLcdGuncelle(vMm);
+      }
       this._btnKaydetDurumGuncelle();
     });
     this.el.btnKaydet.addEventListener("click", () => this._olcekKaydet());
@@ -366,7 +372,11 @@ export class OlcekAdimi {
 
     this.el.siradakiIcerik.addEventListener("input", (e) => {
       if (e.target.id === "girdi-siradaki-mm") {
-        this._kumpasSvgCanliGuncelle("aktif", parseFloat(e.target.value));
+        const vMm = parseFloat(e.target.value);
+        this._kumpasSvgCanliGuncelle("aktif", vMm);
+        if (this.aktifKumpasLcdGuncelle && Number.isFinite(vMm) && vMm > 0) {
+          this.aktifKumpasLcdGuncelle(vMm);
+        }
       }
     });
 
@@ -394,6 +404,7 @@ export class OlcekAdimi {
             new THREE.Vector3(...o.nokta_2),
             o.eksen_vektor
           );
+          this._sahnedekiAktifKumpasiGuncelle();
         }
       }
     });
@@ -564,14 +575,18 @@ export class OlcekAdimi {
       if (yan.dot(mevcutYon) < 0) yan.negate();
     }
 
-    const mesafe = Math.max(r * 1.9, aciklik * 1.85);
-    const hedefKamera = orta
+    const mesafe = Math.max(r * 2.55, aciklik * 2.25);
+    const odakNoktasi = this.durum.modelMerkezi
       .clone()
-      .addScaledVector(yan, mesafe * 0.85)
-      .addScaledVector(yukari, mesafe * 0.72)
-      .addScaledVector(eksen, mesafe * 0.22);
+      .lerp(orta, 0.62)
+      .addScaledVector(yukari, r * 0.18);
+    const hedefKamera = odakNoktasi
+      .clone()
+      .addScaledVector(yan, mesafe * 0.88)
+      .addScaledVector(yukari, mesafe * 0.58)
+      .addScaledVector(eksen, mesafe * 0.16);
 
-    this.kontroller.target.copy(this.durum.modelMerkezi).lerp(orta, 0.55);
+    this.kontroller.target.copy(odakNoktasi);
     this.kamera.position.copy(hedefKamera);
     this.kontroller.update();
   }
@@ -688,169 +703,40 @@ export class OlcekAdimi {
     this.el.yukleme.hidden = true;
   }
 
-  // ---------------------------------------------------------------- 3B Sahne İçi Gerçek Kumpas Çeneleri
+  // ---------------------------------------------------------------- 3B Sahne İçi Gerçek Dijital Kumpas Modeli
   _kumpas3BSahnedeCiz(ozellik) {
     this._grupTemizle(this.kumpas3BGrubu);
+    this.aktifKumpasLcdGuncelle = null;
     this.aktifEtiketBilgisi = { p1: null, p2: null, orta: null, e1: "", e2: "", eOrta: "", kip: "dis_cene" };
     if (!ozellik || !ozellik.p1 || !ozellik.p2) return;
 
-    const { p1, p2, t1, t2, kip = "dis_cene", e1 = "P1", e2 = "P2", ortaMetin = "", eksenVek, dikVek } = ozellik;
-    const temas1 = t1 || p1;
-    const temas2 = t2 || p2;
-
-    const r = Math.max(this.durum.modelYaricapi, 0.04);
+    const { p1, p2, t1, t2, kip = "dis_cene", e1 = "P1", e2 = "P2", ortaMetin = "", degerMm = 0, eksenVek, dikVek } = ozellik;
     const aciklik = p1.distanceTo(p2);
     if (aciklik < 1e-6) return;
 
-    // 1) Ortonormal (u, v, w) kumpas çerçevesi:
-    //    u: ölçüm ekseni (p1 -> p2)
-    //    v: parçadan dışarı, kumpas ana gövdesine doğru dik yön
-    //    w: çene yaprağı genişlik yönü
-    const u = eksenVek
-      ? new THREE.Vector3(...eksenVek).normalize()
-      : new THREE.Vector3().subVectors(p2, p1).normalize();
-    if (u.dot(new THREE.Vector3().subVectors(p2, p1)) < 0) u.negate();
+    const yerelKamera = this.kamera ? this.sahneKokGrubu.worldToLocal(this.kamera.position.clone()) : null;
+    const { grup, lcdGuncelle } = gercekciKumpas3BOlustur({
+      p1,
+      p2,
+      t1: t1 || p1,
+      t2: t2 || p2,
+      kip,
+      degerMm,
+      modelYaricapi: this.durum.modelYaricapi,
+      yerelYukari: this.durum.yerelYukari,
+      yerelMerkez: this.durum.yerelMerkez,
+      yerelKamera,
+      eksenVek,
+      dikVek,
+    });
+    this.kumpas3BGrubu.add(grup);
+    this.aktifKumpasLcdGuncelle = lcdGuncelle;
 
     const orta = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
-    // Yatay (X/Y) ölçülerde kumpas gövdesi parçanın ÜSTÜNDE (yerelYukari yönünde),
-    // dikey (Z kalınlık) ölçülerde ise parçanın yan dışında dursun!
-    const v = this.durum.yerelYukari.clone().addScaledVector(u, -this.durum.yerelYukari.dot(u));
-    if (v.lengthSq() < 0.08) {
-      v.subVectors(orta, this.durum.yerelMerkez);
-      v.addScaledVector(u, -v.dot(u));
-    }
-    if (v.lengthSq() < 1e-7 && dikVek) {
-      v.set(...dikVek);
-      v.addScaledVector(u, -v.dot(u));
-    }
-    if (v.lengthSq() < 1e-7) {
-      const aday = Math.abs(u.y) < 0.85 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1);
-      v.copy(aday).addScaledVector(u, -aday.dot(u));
-    }
-    v.normalize();
-    const w = new THREE.Vector3().crossVectors(u, v).normalize();
-    const rotMat = new THREE.Matrix4().makeBasis(u, v, w);
-    const kuaterniyon = new THREE.Quaternion().setFromRotationMatrix(rotMat);
-
-    const anaRenk = kip === "ic_cene" ? 0x38bdf8 : kip === "derinlik_cubugu" ? 0xfb923c : 0xf97316;
-    const noktaBoy = Math.max(r * 0.019, 0.0014);
-
-    // 2) Yüzey temas noktaları ve kesikli izdüşüm (tanık) çizgileri
-    for (const [pn, tn] of [
-      [p1, temas1],
-      [p2, temas2],
-    ]) {
-      const kureU = this._kureOlustur(anaRenk, this.kumpas3BGrubu);
-      kureU.position.copy(pn);
-      kureU.scale.setScalar(noktaBoy);
-      kureU.visible = true;
-
-      if (pn.distanceTo(tn) > noktaBoy * 0.6) {
-        const kureT = this._kureOlustur(0xfef08a, this.kumpas3BGrubu);
-        kureT.position.copy(tn);
-        kureT.scale.setScalar(noktaBoy * 0.72);
-        kureT.visible = true;
-
-        const tanik = this._cizgiOlustur(anaRenk, this.kumpas3BGrubu, true, 0.72);
-        tanik.geometry.setFromPoints([tn, pn]);
-        tanik.material.dashSize = r * 0.022;
-        tanik.material.gapSize = r * 0.016;
-        tanik.computeLineDistances();
-        tanik.visible = true;
-      }
-    }
-
-    // 3) Ana kumpas ölçü ekseni çizgisi (p1 <-> p2)
-    const anaCizgi = this._cizgiOlustur(anaRenk, this.kumpas3BGrubu, true, 0.98);
-    anaCizgi.geometry.setFromPoints([p1, p2]);
-    anaCizgi.material.dashSize = r * 0.032;
-    anaCizgi.material.gapSize = r * 0.02;
-    anaCizgi.computeLineDistances();
-    anaCizgi.visible = true;
-
-    // 4) 3B Paralel Kumpas Çeneleri + Kumpas Ana Cetvel Gövdesi
-    const ceneYuk = Math.max(r * 0.34, Math.min(r * 0.72, aciklik * 0.32));
-    const ceneGen = Math.max(r * 0.24, Math.min(r * 0.55, aciklik * 0.28));
-    const ceneKalin = Math.max(r * 0.028, 0.0018);
-    const kirisYuk = Math.max(r * 0.085, 0.005);
-
-    const kutuEkle = (boyU, boyV, boyW, merkezVek, renkHex, opaklik, kenarRenkHex) => {
-      const geo = new THREE.BoxGeometry(boyU, boyV, boyW);
-      const mesh = new THREE.Mesh(
-        geo,
-        new THREE.MeshStandardMaterial({
-          color: renkHex,
-          roughness: 0.32,
-          metalness: 0.55,
-          transparent: true,
-          opacity: opaklik,
-          depthWrite: false,
-        })
-      );
-      mesh.quaternion.copy(kuaterniyon);
-      mesh.position.copy(merkezVek);
-      mesh.renderOrder = 14;
-      this.kumpas3BGrubu.add(mesh);
-
-      const kenar = new THREE.LineSegments(
-        new THREE.EdgesGeometry(geo),
-        new THREE.LineBasicMaterial({
-          color: kenarRenkHex,
-          depthTest: false,
-          transparent: true,
-          opacity: 0.9,
-        })
-      );
-      kenar.quaternion.copy(kuaterniyon);
-      kenar.position.copy(merkezVek);
-      kenar.renderOrder = 15;
-      this.kumpas3BGrubu.add(kenar);
-    };
-
-    if (kip === "derinlik_cubugu") {
-      // p2 üst referans omuzu, p1 dip noktası: p2'de referans taban plakası + p2 -> p1 derinlik çubuğu
-      kutuEkle(ceneKalin * 1.1, ceneGen * 0.85, ceneGen * 0.85, p2, 0x334155, 0.36, anaRenk);
-      kutuEkle(aciklik, ceneKalin * 0.95, ceneKalin * 0.95, orta, anaRenk, 0.65, 0xfed7aa);
-    } else {
-      // Kumpas üst cetvel kirişi (beam1 -> beam2)
-      const kirisSol = p1.clone().addScaledVector(v, ceneYuk).addScaledVector(u, -ceneKalin * 2.5);
-      const kirisSag = p2.clone().addScaledVector(v, ceneYuk).addScaledVector(u, r * 0.28);
-      const kirisBoy = kirisSol.distanceTo(kirisSag);
-      const kirisOrta = new THREE.Vector3().addVectors(kirisSol, kirisSag).multiplyScalar(0.5);
-      kutuEkle(kirisBoy, kirisYuk, ceneKalin * 1.4, kirisOrta, 0x334155, 0.72, 0x94a3b8);
-
-      // Hareketli dijital ekran kızağı (p2 üzerinde)
-      const kizakMerkez = p2
-        .clone()
-        .addScaledVector(v, ceneYuk)
-        .addScaledVector(u, r * 0.09);
-      kutuEkle(Math.max(r * 0.22, ceneKalin * 4), kirisYuk * 1.45, ceneKalin * 2.2, kizakMerkez, 0x0f172a, 0.85, anaRenk);
-
-      // Sol çene (p1) ve Sağ çene (p2):
-      // Dış çenede ölçüm yüzeyleri içe (birbirine), iç çenede dışa (yarık duvarlarına) bakar!
-      const ofsetYon = kip === "ic_cene" ? 1 : -1;
-      const t1Derin = Math.max(0, -new THREE.Vector3().subVectors(temas1, p1).dot(v));
-      const t2Derin = Math.max(0, -new THREE.Vector3().subVectors(temas2, p2).dot(v));
-      const boyV1 = ceneYuk + Math.min(t1Derin, r * 0.8) + r * 0.05;
-      const boyV2 = ceneYuk + Math.min(t2Derin, r * 0.8) + r * 0.05;
-
-      const c1Merkez = p1
-        .clone()
-        .addScaledVector(u, ofsetYon * ceneKalin * 0.5)
-        .addScaledVector(v, ceneYuk - boyV1 * 0.5);
-      const c2Merkez = p2
-        .clone()
-        .addScaledVector(u, -ofsetYon * ceneKalin * 0.5)
-        .addScaledVector(v, ceneYuk - boyV2 * 0.5);
-
-      kutuEkle(ceneKalin, boyV1, ceneGen, c1Merkez, anaRenk, 0.28, anaRenk);
-      kutuEkle(ceneKalin, boyV2, ceneGen, c2Merkez, anaRenk, 0.28, anaRenk);
-    }
-
     this.aktifEtiketBilgisi = {
       p1: p1.clone(),
       p2: p2.clone(),
-      orta: orta.clone(),
+      orta,
       e1,
       e2,
       eOrta: ortaMetin,
@@ -1422,8 +1308,9 @@ export class OlcekAdimi {
           t1,
           t2,
           kip: o.olcum_tipi || "dis_cene",
-          e1: "P1",
-          e2: "P2",
+          degerMm: Number(o.deger_mm) || 0,
+          e1: "",
+          e2: "",
           ortaMetin: `${o.ad}: ${onEk}${Number(o.deger_mm).toFixed(2)} mm`,
           eksenVek: this.durum.geciciP1 && this.durum.geciciP2 ? null : o.eksen_vektor,
           dikVek: o.cene_dik_vektor,
@@ -1443,12 +1330,17 @@ export class OlcekAdimi {
         metin = `A ↔ B: ~${(ham * this.durum.olcekKatsayisi).toFixed(1)} mm (onay bekliyor)`;
       }
       const onerilen = this.durum.model?.onerilen_ab;
+      const abDegerMm =
+        this.durum.olcekKatsayisi
+          ? ham * this.durum.olcekKatsayisi
+          : parseFloat(this.el.girdiMm.value) || 0;
       this._kumpas3BSahnedeCiz({
         p1: this.durum.noktaA,
         p2: this.durum.noktaB,
         t1: this.durum.temasA || this.durum.noktaA,
         t2: this.durum.temasB || this.durum.noktaB,
         kip: "dis_cene",
+        degerMm: abDegerMm,
         e1: "A",
         e2: "B",
         ortaMetin: metin,
@@ -1515,8 +1407,9 @@ export class OlcekAdimi {
       const temiz = this.durum.kagitGizli && m.zemin_temizlendi;
       const kose = (temiz ? m.temiz_kose_sayisi : m.ham_kose_sayisi).toLocaleString("tr-TR");
       const ucgen = (temiz ? m.temiz_ucgen_sayisi : m.ham_ucgen_sayisi).toLocaleString("tr-TR");
-      const kalEtiket = m.kalibre_obj_url ? " • Kumpasla Kalibre Edildi" : "";
-      this.el.istatistik.textContent = `${m.obj_dosyasi} • ${kose} köşe • ${ucgen} üçgen${kalEtiket}`;
+      const onarimEtiket = m.yuzey_onarim ? " • Yüzey Ütülendi & Çapak Tıraşlandı" : "";
+      const kalEtiket = m.kalibre_obj_url ? " • Kumpasla Kalibre" : "";
+      this.el.istatistik.textContent = `${m.obj_dosyasi} • ${kose} köşe • ${ucgen} üçgen${onarimEtiket}${kalEtiket}`;
       this.el.btnKagit.hidden = !m.zemin_temizlendi;
       this.el.btnKagit.classList.toggle("secili", this.durum.kagitGizli);
       this.el.btnKagit.textContent = this.durum.kagitGizli ? "Kâğıt Temizlendi" : "Kâğıt Görünür";

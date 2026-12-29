@@ -66,6 +66,7 @@ from backend.geometri import (
     kareli_kagit_olcegi_bul,
     taramayi_analiz_et_ve_temizle,
 )
+from backend.yuzey_onarim import yuzey_onar_ve_tirasla
 from backend.projeler import (
     ProjeDeposu,
     TaramaYoneticisi,
@@ -231,23 +232,28 @@ def model_bilgisi(pid: str) -> dict:
 
     olcek = json_oku(klasor / "olcek.json", None)
     kumpas_plani = json_oku(klasor / "kumpas_plani.json", None)
+    onarim_meta = yuzey_onar_ve_tirasla(klasor)
+    onarilmis_ad = onarim_meta.get("onarilmis_obj")
+    onarilmis_var = bool(onarilmis_ad and (klasor / onarilmis_ad).is_file())
     taban = f"/api/projeler/{pid}/tarama-dosya/"
     kalibre_ad = (kumpas_plani or {}).get("kalibre_obj")
     kalibre_var = bool(kalibre_ad and (klasor / kalibre_ad).is_file())
-    t_ek = quote((kumpas_plani or {}).get("guncelleme") or "")
+    t_ek = quote((kumpas_plani or {}).get("guncelleme") or onarim_meta.get("tarih") or "")
+    temiz_ad_secim = onarilmis_ad if onarilmis_var else analiz["temiz_obj"]
     return {
         "proje_id": pid,
         "obj_dosyasi": kaynak.name,
         "dosya_taban_url": taban,
         "ham_obj_url": taban + quote(kaynak.name),
-        "temiz_obj_url": taban + quote(analiz["temiz_obj"]),
+        "temiz_obj_url": f"{taban}{quote(temiz_ad_secim)}?t={t_ek}",
         "kalibre_obj_url": f"{taban}{quote(kalibre_ad)}?t={t_ek}" if kalibre_var else None,
         "mtl_url": taban + quote(mtl.name) if mtl and mtl.exists() else None,
         "zemin_temizlendi": analiz["zemin_temizlendi"],
+        "yuzey_onarim": onarim_meta,
         "ham_kose_sayisi": analiz["ham_kose_sayisi"],
         "ham_ucgen_sayisi": analiz["ham_ucgen_sayisi"],
         "temiz_kose_sayisi": analiz["temiz_kose_sayisi"],
-        "temiz_ucgen_sayisi": analiz["temiz_ucgen_sayisi"],
+        "temiz_ucgen_sayisi": onarim_meta.get("onarilmis_ucgen_sayisi") or analiz["temiz_ucgen_sayisi"],
         "parca_ham_boyut": analiz["parca_ham_boyut"],
         "yukari_vektor": (analiz.get("obb_cerceve") or {}).get("eksen_z") or [0.0, 1.0, 0.0],
         "onerilen_ab": analiz["onerilen_ab"],
@@ -1263,6 +1269,31 @@ def _disa_aktar_durumu(pid: str) -> dict:
     else:
         olcu_ozeti = {"toplam": 1, "olculdu": 1, "deneme": 0, "tahmin": 0}
 
+    # 4. Baskı & Aktar adımında da onarılmış ve kalibre edilmiş modeli GERÇEK RENKLİ dokusuyla gösterebilmek için:
+    analiz_d = taramayi_analiz_et_ve_temizle(tarama_dir)
+    onarim_d = yuzey_onar_ve_tirasla(tarama_dir)
+    kaynak_d = kaynak_obj_bul(tarama_dir)
+    mtl_d = kaynak_d.with_suffix(".mtl") if kaynak_d else None
+    if not (mtl_d and mtl_d.exists()):
+        aday_mtller = sorted(tarama_dir.glob("*.mtl"))
+        mtl_d = aday_mtller[0] if aday_mtller else None
+    kal_ad_d = (kumpas_plani or {}).get("kalibre_obj")
+    renkli_ad = (
+        kal_ad_d
+        if kal_ad_d and (tarama_dir / kal_ad_d).is_file()
+        else (onarim_d.get("onarilmis_obj") or analiz_d["temiz_obj"])
+    )
+    tarama_taban = f"/api/projeler/{pid}/tarama-dosya/"
+    r_ek = quote((kumpas_plani or {}).get("guncelleme") or onarim_d.get("tarih") or "")
+    renkli_model = {
+        "obj_url": f"{tarama_taban}{quote(renkli_ad)}?t={r_ek}",
+        "mtl_url": f"{tarama_taban}{quote(mtl_d.name)}" if mtl_d and mtl_d.exists() else None,
+        "dosya_taban_url": tarama_taban,
+        "yukari_vektor": (analiz_d.get("obb_cerceve") or {}).get("eksen_z") or [0.0, 1.0, 0.0],
+        "utulenen_duzlemler": onarim_d.get("utulenen_duzlemler", []),
+        "silinen_capak_ucgen": onarim_d.get("silinen_capak_ucgen", 0),
+    }
+
     return {
         "hazir": True,
         "proje": ozet(pid),
@@ -1271,6 +1302,7 @@ def _disa_aktar_durumu(pid: str) -> dict:
         "baski_sonuc": baski_yanit,
         "deneme_sonuc": deneme_yanit,
         "nominal_sonuc": nominal_yanit,
+        "renkli_model": renkli_model,
         "olcu_ozeti": olcu_ozeti,
         "surumler": surumler_ozet,
         "baski_gunlugu": gunluk,
@@ -1498,8 +1530,13 @@ def disa_aktar_dosya_indir(pid: str, tur: str) -> FileResponse:
         kal_ad = plan.get("kalibre_obj")
         hedef_obj = (tarama_dir / kal_ad) if kal_ad and (tarama_dir / kal_ad).is_file() else None
         if hedef_obj is None:
-            analiz = taramayi_analiz_et_ve_temizle(tarama_dir)
-            hedef_obj = tarama_dir / analiz["temiz_obj"]
+            onarim_m = yuzey_onar_ve_tirasla(tarama_dir)
+            on_ad = onarim_m.get("onarilmis_obj")
+            if on_ad and (tarama_dir / on_ad).is_file():
+                hedef_obj = tarama_dir / on_ad
+            else:
+                analiz = taramayi_analiz_et_ve_temizle(tarama_dir)
+                hedef_obj = tarama_dir / analiz["temiz_obj"]
         return FileResponse(hedef_obj, filename=f"{kok_ad}_dokulu_kalibre.obj", media_type="application/octet-stream")
 
     harita = {

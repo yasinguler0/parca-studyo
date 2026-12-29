@@ -34,36 +34,68 @@ from backend.ai_servis import _gemini_cagir, _gorsel_kucult, _yuksek_cozunurlukl
 from backend.geometri import _obj_ayristir, kaynak_obj_bul, taramayi_analiz_et_ve_temizle
 from backend.goruntu_uret import cok_acili_ozet_uret
 from backend.projeler import json_oku, json_yaz, simdi_iso
+from backend.yuzey_onarim import (
+    _ucgen_ve_kose_renklerini_oku,
+    geometrik_kumpas_adaylarini_cikar,
+    yuzey_onar_ve_tirasla,
+)
 
 KALIBRE_ONEK = "kalibre_"
 
 
-# ---------------------------------------------------------------- AI Şemaları
-class PlanlananKumpasOlcusu(BaseModel):
-    id: str = Field(description="snake_case benzersiz anahtar (örn: toplam_boy_x, disk_yarigi_bosluk, kilit_pim_cap)")
-    ad: str = Field(description="Kısa, net Türkçe ölçü adı")
-    bolge: str = Field(description="Parça bölgesi (örn: Dış Gövde, Disk Yarığı, Üst Kol, Kilit Pimi)")
-    aciklama: str = Field(description="Kumpas çenelerinin gerçek parça üzerinde tam nereye değeceğini anlatan net açıklama")
-    olcum_tipi: str = Field(
-        description="'dis_cene' (dıştan dışa boy/çap/et kalınlığı) | 'ic_cene' (iki iç yüzey arası yarık/delik boşluğu) | 'derinlik_cubugu' (yarık derinliği veya çıkıntı yüksekliği)"
+# ---------------------------------------------------------------- İki Rollü AI Şemaları
+class ZorunluMuhendislikOlcusu(BaseModel):
+    oncelik_no: int = Field(description="Ölçüm sırası (1, 2, 3...)")
+    ad: str = Field(description="Parçanın gerçek işlevine uygun net Türkçe ölçü adı (örn: Kilit Silindiri Dış Çapı, Disk Yarığı İç Açıklığı)")
+    bolge: str = Field(description="Parçadaki işlevsel bölge adı (örn: Ana Gövde, Disk Yarığı, Kilit Silindiri, U-Kolu)")
+    neden_gerekli: str = Field(description="Bu ölçünün parça uyumu/işlevi için neden kritik olduğu ve kumpasın nereyi tutacağı (1 cümle)")
+    beklenen_kip: str = Field(description="'dis_cene' | 'ic_cene' | 'derinlik_cubugu'")
+
+
+class ParcaUzmaniCiktisi(BaseModel):
+    parca_kimligi: str = Field(description="Fotoğraflardan tanınan parçanın tam kimliği, türü ve çalışma şekli (Türkçe, 1-2 cümle)")
+    ust_yuzey_duzlem_mi: bool = Field(description="Gerçek fotoğraflarda parçanın ana üst yüzeyi düz bir düzlem mi (kubbeli/küresel değilse True)")
+    yan_duz_duvarlar: list[str] = Field(
+        description="Gerçek fotoğraflarda düz duvar olan yan yönler (yalnızca '+X', '-X', '+Y', '-Y' arasından gerçekten düz olanlar; kavisli kenarları koyma)"
     )
-    eksen: str = Field(description="Ölçüm doğrultusu: 'X' (uzunluk ekseni) | 'Y' (genişlik ekseni) | 'Z' (kalınlık/yükseklik ekseni)")
-    kapsam: str = Field(description="'tam' (parçanın tüm dış boyu/eni/kalınlığı) | 'yerel' (belirli bir yarık, kol, pim veya delik bölgesi)")
-    merkez_mm: list[float] = Field(
-        description="Ölçülecek özelliğin 4 açılı cetvel görselindeki yaklaşık [X, Y, Z] merkez koordinatı (0..boy, 0..en, 0..kalinlik mm, 3 sayı)"
+    kagit_etek_tirasla: bool = Field(description="Alt/kenar konturda masa veya kâğıt çapağı temizlensin mi (genelde True)")
+    zorunlu_olculer: list[ZorunluMuhendislikOlcusu] = Field(
+        description="Gereksiz/saçma noktalar OLMADAN, bu parçayı hatasız üretmek için fiziksel kumpasla gerçekten ölçülmesi gereken 5 ila 9 kritik mühendislik ölçüsü"
     )
-    pencere_mm: list[float] = Field(
-        description="Özelliği çevreleyen arama kutusu genişliği [dX, dY, dZ] mm (3 pozitif sayı, örn: [25, 20, 30])"
+
+
+class EslestirilenKumpasOlcusu(BaseModel):
+    id: str = Field(description="snake_case benzersiz anahtar (örn: toplam_boy_x, disk_yarigi_acikligi, kilit_silindiri_capi)")
+    ad: str = Field(description="Kullanıcıya gösterilecek net Türkçe ölçü adı")
+    bolge: str = Field(description="Parça bölgesi adı")
+    aciklama: str = Field(description="Kumpasın gerçek parça üzerinde tam hangi iki yüzeyi ölçeceğinin net açıklaması")
+    aday_kodu: str = Field(
+        description="3B Geometri Motorunun doğruladığı aday tablosundaki TAM KOD (örn: 'ZARF_X', 'ZARF_Y', 'ZARF_Z', 'CIKINTI_1_CAP', 'CIKINTI_1_BOY', 'YARIK_1_GENISLIK', 'YARIK_1_DERINLIK', 'YARIK_1_KOL_KALINLIK', 'DELIK_1_CAP'). Yalnızca tabloda hiç karşılığı yoksa 'OZEL' yaz."
     )
+    olcum_tipi: str = Field(description="'dis_cene' | 'ic_cene' | 'derinlik_cubugu'")
+    eksen: str = Field(description="'X' | 'Y' | 'Z'")
+    kapsam: str = Field(description="'tam' | 'yerel'")
+    merkez_mm: list[float] = Field(description="Adayın [X, Y, Z] mm merkezi (yalnızca aday_kodu='OZEL' ise kullanılır, 3 sayı)")
+    pencere_mm: list[float] = Field(description="Arama kutusu [dX, dY, dZ] mm (3 sayı)")
     olcum_yontemi: str = Field(description="Kullanıcının elindeki alete uygun kısa ölçüm tarifi")
 
 
-class KumpasPlanCiktisi(BaseModel):
-    parca_ozeti: str = Field(description="Parçanın gerçek şekli ve işlevsel bölgelerinin özeti (Türkçe, 2 cümle)")
-    plan_ozeti: str = Field(description="Kaç farklı bölgeden toplam kaç adet kumpas ölçüsü alınacağının özeti (1-2 cümle)")
-    olculer: list[PlanlananKumpasOlcusu] = Field(
-        description="Sırayla alınacak 6 ila 11 adet bağımsız kumpas ölçüsü (ilk 3 ölçü mutlaka tam dış Boy X, En Y ve Kalınlık Z olsun; sonrakiler yarık, pim çapı, pim boyu, kol kalınlığı, delik vb. yerel özellikler olsun)"
-    )
+class KumpasEslestirmeCiktisi(BaseModel):
+    plan_ozeti: str = Field(description="Kaç bölgeden toplam kaç kritik mühendislik ölçüsü alınacağının özeti (1-2 cümle)")
+    olculer: list[EslestirilenKumpasOlcusu] = Field(description="Eşleştirilmiş sıralı kumpas ölçüleri")
+
+
+class PlanlananKumpasOlcusu(BaseModel):
+    id: str = Field(description="snake_case benzersiz anahtar")
+    ad: str = Field(description="Kısa, net Türkçe ölçü adı")
+    bolge: str = Field(description="Parça bölgesi")
+    aciklama: str = Field(description="Kumpas çenelerinin gerçek parça üzerinde tam nereye değeceğini anlatan net açıklama")
+    olcum_tipi: str = Field(description="'dis_cene' | 'ic_cene' | 'derinlik_cubugu'")
+    eksen: str = Field(description="'X' | 'Y' | 'Z'")
+    kapsam: str = Field(description="'tam' | 'yerel'")
+    merkez_mm: list[float] = Field(description="Yaklaşık [X, Y, Z] mm merkez koordinatı")
+    pencere_mm: list[float] = Field(description="Arama kutusu [dX, dY, dZ] mm")
+    olcum_yontemi: str = Field(description="Ölçüm tarifi")
 
 
 class KumpasDenetimCiktisi(BaseModel):
@@ -75,41 +107,41 @@ class KumpasDenetimCiktisi(BaseModel):
     )
 
 
-KUMPAS_SISTEM_YONERGESI = """
-Sen hassas 3B tarama kalibrasyonu ve tersine mühendislik uzmanısın.
-Amacımız 3B tarama ağını kaba kutularla değiştirmek DEĞİL; gerçek 3B tarama ağının üzerindeki
-kritik bölgelerden kullanıcıya adım adım KUMPAS ÖLÇÜSÜ aldırarak gerçek dokulu 3B modeli
-milimetrik olarak kalibre etmektir.
-
-KURALLAR:
-1. Sana parçanın 10 mm cetvel ızgaralı 4 açılı görüntüsü (`X: 0..boy`, `Y: 0..en`, `Z: 0..kalinlik`),
-   gerçek fotoğrafları, 2B siluet haritası ve varsa yan çıkıntı / oyuk ipuçları verilir.
-2. Önce kaç bölgeden kaç ölçü alınması gerektiğine karar ver:
-   - İlk 3 ölçü MUTLAKA parçanın 3 ana eksendeki tam dış zarfı olmalıdır:
-     1) Toplam Dış Uzunluk (`eksen='X'`, `kapsam='tam'`, `olcum_tipi='dis_cene'`)
-     2) Toplam Dış Genişlik (`eksen='Y'`, `kapsam='tam'`, `olcum_tipi='dis_cene'`)
-     3) Ana Gövde Kalınlığı / Yüksekliği (`eksen='Z'`, `kapsam='tam'`, `olcum_tipi='dis_cene'`)
-   - Sonraki ölçüler parçadaki TÜM işlevsel yerel detayları kapsamalıdır (`kapsam='yerel'`):
-     * Yarık / kanal / iki metal yüzey arası iç boşluk varsa -> `olcum_tipi='ic_cene'`, `merkez_mm` tam boşluğun ortasında!
-     * Yarık derinliği veya kademe derinliği varsa -> `olcum_tipi='derinlik_cubugu'`
-     * Dışarı taşan silindirik pim / kilit gövdesi / burç varsa -> mutlaka `ORTA-Z YÜKSEKLİĞİNDE YANDAN TAŞAN ÇIKINTILAR` ipucundaki yönü kontrol et:
-       - Çıkıntı `-Y` veya `+Y` yönüne taşıyorsa: **Çıkıntı Uzunluğu** `eksen='Y'` (`derinlik_cubugu`), **Silindir Dış Çapı** ise ona dik olan `eksen='X'` (`dis_cene`) olmalıdır!
-       - Çıkıntı `-X` veya `+X` yönüne taşıyorsa: **Çıkıntı Uzunluğu** `eksen='X'` (`derinlik_cubugu`), **Silindir Dış Çapı** ise `eksen='Y'` (`dis_cene`) olmalıdır!
-       - Üst/alt yüzeyden `+Z` yönüne dikey çıkan bir pimse: **Uzunluk** `eksen='Z'`, **Çap** `eksen='X'` olmalıdır!
-     * Açık yarık derinliği (`derinlik_cubugu`) ölçülürken `pencere_mm` ve `merkez_mm` değerlerini tam yarık boşluğunun girişinden dibine kadar olan bölgeye odakla.
-     * Kol / duvar et kalınlığı veya delik iç çapı varsa -> ilgili eksende ayrı ölçü olarak ekle!
-3. `merkez_mm` koordinatlarını `tarama_4aci.png` üzerindeki `(0..boy, 0..en, 0..kalinlik)` cetvelinden dikkatle oku ki
-   3B ışın yakalayıcı (`ray/slice snapper`) gerçek ağ yüzeyindeki doğru iki noktaya (`P1 ↔ P2`) kilitlensin!
+ROL1_PARCA_UZMANI_YONERGESI = """
+Sen kıdemli bir tersine mühendislik ve endüstriyel parça analistisin.
+TEK GÖREVİN:
+1. Çok açılı gerçek fotoğraflara ve parça adına/açıklamasına bakarak bu objenin NE OLDUĞUNU ve nasıl çalıştığını tespit etmek,
+2. Gerçek fotoğrafları 3B tarama görseliyle kıyaslayıp hangi yüzeylerin aslında pürüzsüz düzlem olduğunu (ütülenmesi gerektiğini) ve kâğıt çapağı tıraşlaması gerekip gerekmediğini belirlemek,
+3. Kullanıcıya ASLA rastgele kavis ortalarından veya gereksiz/tutulamaz yerlerden ölçü aldırmamak!
+   Yalnızca bu parçanın gerçek işlevi için ZORUNLU olan ve gerçek bir kumpasla net tutulabilen mühendislik ölçülerini belirlemek.
+   (Örneğin bir disk kilidiyse: Toplam Uzunluk, Toplam Genişlik, Gövde Kalınlığı, Disk Yarığı İç Açıklığı, Disk Yarığı Derinliği, Yan Kol Et Kalınlığı, Kilit Silindiri Dış Çapı, Kilit Silindiri Çıkıntı Boyu. Bir rulman yatağıysa: Dış Boy, En, Kalınlık, Rulman Yuvası İç Çapı, Basamak Derinliği vb.)
 """
+
+ROL2_ESLESTIRICI_YONERGESI = """
+Sen 3B metroloji ve geometrik özellik eşleştirme uzmanısın.
+Sana:
+1) Rol-1 Parça Uzmanının belirlediği parça kimliği ve ZORUNLU MÜHENDİSLİK ÖLÇÜLERİ listesi,
+2) 3B Geometri Motorunun ağ üzerinden matematiksel olarak bulup doğruladığı `DOĞRULANMIŞ 3B GEOMETRİK ADAY TABLOSU` (`ZARF_X`, `ZARF_Y`, `ZARF_Z`, `CIKINTI_1_CAP`, `CIKINTI_1_BOY`, `YARIK_1_GENISLIK`, `YARIK_1_DERINLIK`, `YARIK_1_KOL_KALINLIK`, `DELIK_1_CAP` vb.)
+verilir.
+
+ALTIN KURAL:
+- Hayali `(X, Y, Z)` koordinatı TAHMİN ETME! Tablodaki hazır doğrulanmış `aday_kodu` değerlerinden parçanın gerçek özelliğine karşılık geleni birebir seç!
+  * Örneğin `CIKINTI_1_CAP` (~20 mm, X ekseni, parlak metalik çıkıntı) -> "Kilit Silindiri Dış Çapı" ile eşleştir!
+  * `CIKINTI_1_BOY` (~10 mm, Y ekseni, omuzdan uca) -> "Kilit Silindiri Çıkıntı Uzunluğu" ile eşleştir!
+  * `YARIK_1_GENISLIK` (`ic_cene`) -> "Disk Yarığı İç Açıklığı" ile eşleştir!
+  * `YARIK_1_DERINLIK` (`derinlik_cubugu`) -> "Disk Yarığı Derinliği" ile eşleştir!
+  * `YARIK_1_KOL_KALINLIK` (`dis_cene`) -> "U-Kolu Et Kalınlığı" ile eşleştir!
+- Aynı `aday_kodu` değerini iki farklı ölçüde tekrarlama! Gereksiz veya tabloda olmayan rastgele kavis ölçüsü uydurma!
+"""
+
+KUMPAS_SISTEM_YONERGESI = ROL2_ESLESTIRICI_YONERGESI
 
 
 # ---------------------------------------------------------------- OBB Çerçevesi ve Koordinat Dönüşümü
 def _obb_cercevesi_hesapla(tarama_klasoru: Path) -> tuple[dict, dict, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
-    Temizlenmiş OBJ ağını ve ortonormal OBB eksenlerini (`eksen_x`, `eksen_y`, `eksen_z`) döndürür.
-    Dönüş: (analiz, obj_veri, merkez, eksenler_3x3, min_uvw, uvw_kose_Nx3)
-      eksenler_3x3 satırları: [eksen_x, eksen_y, eksen_z]
-      uvw_kose_Nx3: her köşenin `0..boy_br, 0..en_br, 0..yuk_br` cinsinden konumu!
+    Yüzeyi onarılmış ve kâğıt çapağı tıraşlanmış OBJ ağını (`onarilmis_<ad>.obj`) ve ortonormal OBB
+    eksenlerini (`eksen_x`, `eksen_y`, `eksen_z`) döndürür.
     """
     analiz = taramayi_analiz_et_ve_temizle(tarama_klasoru)
     obb = analiz.get("obb_cerceve")
@@ -117,8 +149,10 @@ def _obb_cercevesi_hesapla(tarama_klasoru: Path) -> tuple[dict, dict, np.ndarray
         analiz = taramayi_analiz_et_ve_temizle(tarama_klasoru, zorla=True)
         obb = analiz["obb_cerceve"]
 
-    temiz_yolu = tarama_klasoru / analiz["temiz_obj"]
-    veri = _obj_ayristir(temiz_yolu)
+    onarim_meta = yuzey_onar_ve_tirasla(tarama_klasoru)
+    onarilmis_yolu = tarama_klasoru / onarim_meta["onarilmis_obj"]
+    aktif_yolu = onarilmis_yolu if onarilmis_yolu.is_file() else (tarama_klasoru / analiz["temiz_obj"])
+    veri = _obj_ayristir(aktif_yolu)
     V = veri["V"]
 
     merkez = np.array(obb["merkez"], dtype=np.float64)
@@ -601,12 +635,84 @@ def _kalibre_obj_yaz(veri: dict, yeni_V: np.ndarray, cikti_yolu: Path) -> None:
 
 
 # ---------------------------------------------------------------- AI Planlama ve Belirsizlik Denetimi
+def _adaydan_olcu_kaydi_uret(
+    aday: dict,
+    uvw_mm: np.ndarray,
+    katsayi: float,
+    merkez: np.ndarray,
+    R: np.ndarray,
+    min_uvw: np.ndarray,
+    oid: str,
+    ad: str,
+    bolge: str,
+    aciklama: str,
+    olcum_yontemi: str,
+) -> dict:
+    """Doğrulanmış geometrik adayın tam köşe indekslerinden (`kose_1_idx`, `kose_2_idx`) 3B kumpas kaydı üretir."""
+    idx1, idx2 = int(aday["kose_1_idx"]), int(aday["kose_2_idx"])
+    eksen_harf = aday["eksen"]
+    ax_i = {"X": 0, "Y": 1, "Z": 2}[eksen_harf]
+    t1_mm = uvw_mm[idx1].copy()
+    t2_mm = uvw_mm[idx2].copy()
+    if t1_mm[ax_i] > t2_mm[ax_i]:
+        idx1, idx2 = idx2, idx1
+        t1_mm, t2_mm = t2_mm, t1_mm
+
+    dik_mm = max(0.2, float(t2_mm[ax_i] - t1_mm[ax_i]))
+    zarf_z = float(uvw_mm[:, 2].max() - uvw_mm[:, 2].min())
+    orta_mm = 0.5 * (t1_mm + t2_mm)
+    cizgi_konum = orta_mm.copy()
+    if ax_i != 2:
+        cizgi_konum[2] = max(orta_mm[2], min(zarf_z * 0.82, max(float(t1_mm[2]), float(t2_mm[2])) + 1.2))
+    p1_mm, p2_mm = cizgi_konum.copy(), cizgi_konum.copy()
+    p1_mm[ax_i], p2_mm[ax_i] = float(t1_mm[ax_i]), float(t2_mm[ax_i])
+    inv_s = 1.0 / max(katsayi, 1e-6)
+
+    return {
+        "id": oid,
+        "aday_kodu": aday["kod"],
+        "ad": ad,
+        "bolge": bolge,
+        "aciklama": aciklama,
+        "olcum_tipi": aday["olcum_tipi"],
+        "eksen": eksen_harf,
+        "kapsam": aday["kapsam"],
+        "olcum_yontemi": olcum_yontemi or "Dijital kumpas",
+        "merkez_mm": aday["merkez_mm"],
+        "pencere_mm": aday["pencere_mm"],
+        "eksen_aralik_mm": [round(float(t1_mm[ax_i]), 3), round(float(t2_mm[ax_i]), 3)],
+        "kose_1_idx": idx1,
+        "kose_2_idx": idx2,
+        "nokta_1": _uvw_den_dunyaya(p1_mm * inv_s, merkez, R, min_uvw),
+        "nokta_2": _uvw_den_dunyaya(p2_mm * inv_s, merkez, R, min_uvw),
+        "temas_1": _uvw_den_dunyaya(t1_mm * inv_s, merkez, R, min_uvw),
+        "temas_2": _uvw_den_dunyaya(t2_mm * inv_s, merkez, R, min_uvw),
+        "eksen_vektor": [round(float(x), 6) for x in R[ax_i]],
+        "cene_dik_vektor": [round(float(x), 6) for x in R[2 if ax_i != 2 else 1]],
+        "ham_mesafe": round(dik_mm * inv_s, 6),
+        "tahmini_mm": round(dik_mm, 2),
+        "deger_mm": round(dik_mm, 2),
+        "durum": "tahmin",
+        "tur": 1,
+    }
+
+
 def ai_kumpas_plani_olustur(
     proje_klasoru: Path,
     tarama_klasoru: Path,
     ek_not: str = "",
     ekipmanlar: Optional[list[str]] = None,
 ) -> dict:
+    """
+    İki Rollü AI + Çok Açılı Fotoğraf Yüzey Restorasyonu + Deterministik 3B Özellik Kilitleme:
+      1) Rol 1 (Parça Uzmanı): 6 farklı açıdan gerçek fotoğrafları ve 3B taramayı inceleyerek parçanın ne
+         olduğunu, hangi yüzeylerin düzlem olarak ütüleneceğini ve yalnızca gerçekten gerekli mühendislik
+         ölçülerini belirler.
+      2) Yüzey Restorasyon Motoru: Rol 1'in reçetesiyle kâğıt çapağını tıraşlar, yüzey dalgalarını giderir ve
+         düz yüzeyleri ütüleyip renkli `onarilmis_<ad>.obj` üretir; üzerinde doğrulanmış 3B geometrik adayları çıkarır.
+      3) Rol 2 (Geometrik Eşleştirici): Zorunlu mühendislik ölçülerini doğrulanmış 3B aday kodlarına
+         (`ZARF_*`, `CIKINTI_*`, `YARIK_*`, `DELIK_*`) birebir kilitler (sıfır yanlış koordinat!).
+    """
     olcek = json_oku(tarama_klasoru / "olcek.json", None)
     if not olcek or olcek.get("durum") != "olculdu" or not olcek.get("olcek_katsayisi"):
         raise RuntimeError("Kumpas ölçüm planı için önce ana referans ölçeğini (A ↔ B) kaydedip onaylayın.")
@@ -618,8 +724,8 @@ def ai_kumpas_plani_olustur(
     eksen_ozeti = cok_acili_ozet_uret(tarama_klasoru, katsayi, ozet_png)
 
     tarama_im = _gorsel_kucult(ozet_png)
-    fotolar = _yuksek_cozunurluklu_fotolar_sec(proje_klasoru, en_cok=4)
-    goruntuler = [tarama_im, *fotolar]
+    # Çok açılı gerçek fotoğraflar (6 farklı açıdan yüksek çözünürlüklü örnek)
+    fotolar = _yuksek_cozunurluklu_fotolar_sec(proje_klasoru, en_cok=6)
 
     baglam_metni, baglam_raporu = proje_ai_baglami_hazirla(
         proje_klasoru,
@@ -632,43 +738,149 @@ def ai_kumpas_plani_olustur(
         cad_gorsel_var=False,
     )
 
-    istek_metni = (
-        "1. GÖRSEL: Temizlenmiş 3B taramanın 10 mm cetvelli 4 açılı (`X: 0..boy, Y: 0..en, Z: 0..kalinlik`) görünümü.\n"
-        + (f"SONRAKİ {len(fotolar)} GÖRSEL: Parçanın gerçek yüksek çözünürlüklü fotoğrafları.\n" if fotolar else "")
+    # ---------------- ROL 1: Parça Tanıma, Yüzey Reçetesi ve Zorunlu Ölçü Listesi ----------------
+    rol1_istek = (
+        "1. GÖRSEL: 3B taramanın 10 mm cetvelli 4 açılı (`X: 0..boy, Y: 0..en, Z: 0..kalinlik`) görünümü.\n"
+        + (f"SONRAKİ {len(fotolar)} GÖRSEL: Parçanın farklı açılardan çekilmiş gerçek fotoğrafları.\n" if fotolar else "")
         + f"\n{baglam_metni}\n"
+        + (f"\nKULLANICI İPUCU: {ek_not.strip()}\n" if ek_not.strip() else "")
+        + "\nGerçek fotoğraflara bakarak:\n"
+        "1) Bu parçanın tam olarak ne olduğunu ve işlevini yaz,\n"
+        "2) Fotoğraflarda düz olan yüzeyleri (`ust_yuzey_duzlem_mi`, `yan_duz_duvarlar`) ve kâğıt çapağı temizliğini belirle,\n"
+        "3) Gereksiz/saçma yerlerden ölçü istemeden YALNIZCA bu parçayı hatasız üretmek için zorunlu olan fiziksel kumpas ölçülerini çıkar."
     )
-    if ek_not.strip():
-        istek_metni += f"\nKULLANICI İPUCU: {ek_not.strip()}\n"
-    istek_metni += (
-        "\nBu gerçek 3B tarama ağını hassas kalibre etmek için kaç bölgeden hangi kumpas ölçülerinin "
-        "alınması gerektiğine karar ver. İlk 3 ölçü tam dış Boy (X), Genişlik (Y) ve Kalınlık (Z) olsun; "
-        "ardından parçadaki tüm yarık/iki yüzey arası boşluk, yarık derinliği, silindirik pim/çıkıntı dış çapı, "
-        "çıkıntı boyu, kol et kalınlığı ve delikleri eksiksiz planla."
-    )
+    uzman_cikti, model_adi = _gemini_cagir([rol1_istek, tarama_im, *fotolar], ParcaUzmaniCiktisi, ROL1_PARCA_UZMANI_YONERGESI, 0.15)
 
-    cikti, model_adi = _gemini_cagir([istek_metni, *goruntuler], KumpasPlanCiktisi, KUMPAS_SISTEM_YONERGESI, 0.2)
+    # Rol 1'in yüzey reçetesini uygulayarak ağ yüzeyini onar ve çapakları tıraşla
+    # Not: +Z üst düzlem ütüleyici zaten yalnızca matematiksel düzlem varsa devreye girdiği için açık tutulur
+    gecerli_yanlar = [y for y in uzman_cikti.yan_duz_duvarlar if y in {"+X", "-X", "+Y", "-Y"}]
+    recete = {
+        "ust_yuzey_duzlem_mi": True,
+        "yan_duz_duvarlar": gecerli_yanlar if gecerli_yanlar else None,
+        "kagit_etek_tirasla": True,
+        "puruz_giderme_turu": 22,
+    }
+    onarim_meta = yuzey_onar_ve_tirasla(tarama_klasoru, recete=recete, zorla=True)
 
-    _, _, merkez, R, min_uvw, uvw_br = _obb_cercevesi_hesapla(tarama_klasoru)
+    # Onarılmış ağ üzerinden doğrulanmış 3B geometrik adayları çıkar
+    _, veri, merkez, R, min_uvw, uvw_br = _obb_cercevesi_hesapla(tarama_klasoru)
     uvw_mm = uvw_br * katsayi
+    _, v_rgb = _ucgen_ve_kose_renklerini_oku(veri, tarama_klasoru)
+    adaylar = geometrik_kumpas_adaylarini_cikar(uvw_mm, v_rgb)
+    aday_harita = {a["kod"]: a for a in adaylar}
+
+    aday_tablo_metni = json.dumps(
+        [
+            {
+                "aday_kodu": a["kod"],
+                "tur": a["tur"],
+                "onerilen_kip": a["olcum_tipi"],
+                "eksen": a["eksen"],
+                "agdaki_olcu_mm": a["tahmini_mm"],
+                "eksen_araligi_mm": a["eksen_aralik_mm"],
+                "merkez_mm": a["merkez_mm"],
+                "geometrik_aciklama": a["aciklama"],
+            }
+            for a in adaylar
+        ],
+        ensure_ascii=False,
+        indent=2,
+    )
+    zorunlu_liste_metni = json.dumps([z.model_dump() for z in uzman_cikti.zorunlu_olculer], ensure_ascii=False, indent=2)
+
+    # ---------------- ROL 2: Doğrulanmış 3B Geometrik Adaylara Kilitleme ----------------
+    rol2_istek = (
+        f"PARÇA KİMLİĞİ (Rol-1 Uzman Tespiti): {uzman_cikti.parca_kimligi}\n\n"
+        f"ROL-1 TARAFINDAN BELİRLENEN ZORUNLU MÜHENDİSLİK ÖLÇÜLERİ:\n{zorunlu_liste_metni}\n\n"
+        f"3B GEOMETRİ MOTORUNUN AĞ ÜZERİNDE DOĞRULADIĞI ADAY TABLOSU:\n{aday_tablo_metni}\n\n"
+        f"KULLANICININ ELİNDEKİ ÖLÇÜM ALETLERİ: {', '.join(ekipmanlar or ['Dijital kumpas', 'Cetvel'])}\n\n"
+        "Yukarıdaki zorunlu mühendislik ölçülerini `DOĞRULANMIŞ ADAY TABLOSU`ndaki `aday_kodu` değerleriyle birebir eşleştir. "
+        "İlk 3 ölçü `ZARF_X`, `ZARF_Y`, `ZARF_Z` olsun; ardından tabloda bulunan silindir çıkıntısı çap/boy, yarık iç açıklığı, "
+        "yarık derinliği, yan kol et kalınlığı ve delik adaylarını parçanın gerçek terminolojisiyle (ör. 'Kilit Silindiri Dış Çapı', "
+        "'Disk Yarığı İç Açıklığı', 'Disk Yarığı Derinliği') adlandırarak eksiksiz eşleştir."
+    )
+    eslestirme_gorseller = [tarama_im, *fotolar[:2]]
+    eslesme_cikti, _ = _gemini_cagir([rol2_istek, *eslestirme_gorseller], KumpasEslestirmeCiktisi, ROL2_ESLESTIRICI_YONERGESI, 0.1)
 
     yakalanan_olculer: list[dict] = []
     gorulen_idler: set[str] = set()
-    for p in cikti.olculer:
+    kullanilan_adaylar: set[str] = set()
+
+    for p in eslesme_cikti.olculer:
         oid = p.id.strip() or f"olcu_{len(yakalanan_olculer)+1}"
         if oid in gorulen_idler:
             oid = f"{oid}_{len(yakalanan_olculer)+1}"
-        gorulen_idler.add(oid)
-        veri_p = p.model_dump()
-        veri_p["id"] = oid
-        veri_p["tur"] = 1
-        yakalanan = ag_uzerinde_kumpas_cifti_bul(uvw_mm, katsayi, merkez, R, min_uvw, veri_p)
-        yakalanan_olculer.append(yakalanan)
+        kod = (p.aday_kodu or "").strip().upper()
+        if kod in aday_harita:
+            if kod in kullanilan_adaylar:
+                continue
+            kullanilan_adaylar.add(kod)
+            gorulen_idler.add(oid)
+            yakalanan_olculer.append(
+                _adaydan_olcu_kaydi_uret(
+                    aday_harita[kod],
+                    uvw_mm,
+                    katsayi,
+                    merkez,
+                    R,
+                    min_uvw,
+                    oid=oid,
+                    ad=p.ad.strip(),
+                    bolge=p.bolge.strip(),
+                    aciklama=p.aciklama.strip(),
+                    olcum_yontemi=p.olcum_yontemi.strip(),
+                )
+            )
+        else:
+            gorulen_idler.add(oid)
+            veri_p = p.model_dump()
+            veri_p["id"] = oid
+            veri_p["tur"] = 1
+            yakalanan_olculer.append(ag_uzerinde_kumpas_cifti_bul(uvw_mm, katsayi, merkez, R, min_uvw, veri_p))
+
+    # Doğrulanmış geometrik adaylardan yüksek önem taşıyıp AI'ın atladığı varsa otomatik ekle
+    for a in adaylar:
+        if a["kod"] not in kullanilan_adaylar and a["tur"] in {"dis_zarf", "silindir_cap", "silindir_boy", "yarik_genislik", "yarik_derinlik"}:
+            oid = a["kod"].lower()
+            if oid in gorulen_idler:
+                oid = f"{oid}_{len(yakalanan_olculer)+1}"
+            gorulen_idler.add(oid)
+            varsayilan_ad = a["varsayilan_ad"]
+            varsayilan_bolge = a["bolge"]
+            # Eşleşen silindir çapı adlandırılmışsa (ör. "Kilit Silindiri Dış Çapı"), boyunu da aynı isimle adlandır
+            if a["kod"].endswith("_BOY"):
+                cap_kodu = a["kod"][:-4] + "_CAP"
+                es_cap = next((x for x in yakalanan_olculer if x.get("aday_kodu") == cap_kodu), None)
+                if es_cap:
+                    kok_isim = es_cap["ad"].replace("Dış Çapı", "").replace("Çapı", "").strip()
+                    if kok_isim:
+                        varsayilan_ad = f"{kok_isim} Çıkıntı Uzunluğu"
+                        varsayilan_bolge = es_cap["bolge"]
+            yakalanan_olculer.append(
+                _adaydan_olcu_kaydi_uret(
+                    a,
+                    uvw_mm,
+                    katsayi,
+                    merkez,
+                    R,
+                    min_uvw,
+                    oid=oid,
+                    ad=varsayilan_ad,
+                    bolge=varsayilan_bolge,
+                    aciklama=a["aciklama"],
+                    olcum_yontemi="Dijital kumpas",
+                )
+            )
 
     plan_kaydi = {
         "tarih": simdi_iso(),
         "model": model_adi,
-        "parca_ozeti": cikti.parca_ozeti,
-        "plan_ozeti": cikti.plan_ozeti,
+        "parca_ozeti": uzman_cikti.parca_kimligi,
+        "plan_ozeti": eslesme_cikti.plan_ozeti,
+        "yuzey_onarim": {
+            "utulenen_duzlemler": onarim_meta.get("utulenen_duzlemler", []),
+            "silinen_capak_ucgen": onarim_meta.get("silinen_capak_ucgen", 0),
+        },
         "ai_baglam_ozeti": baglam_raporu,
         "denetim_turu": 0,
         "son_denetim": None,
@@ -943,13 +1155,13 @@ def yuksek_detay_baski_stl_uret(
     4) Yüksek detaylı binary STL (`baski_hazir.stl` veya `deneme_parcasi.stl`) ve tam ölçü
        `taslak.stl` üretir.
     """
-    analiz, _, _, _, _, uvw_br = _obb_cercevesi_hesapla(tarama_klasoru)
+    analiz, baz_veri, _, _, _, uvw_br = _obb_cercevesi_hesapla(tarama_klasoru)
     olcek = json_oku(tarama_klasoru / "olcek.json", None)
     if not olcek or not olcek.get("olcek_katsayisi"):
         raise RuntimeError("Baskı modeli üretmek için önce 3. Ölçek ve Kumpas adımında ölçeği kaydedin.")
     s0 = float(olcek["olcek_katsayisi"])
 
-    # Kalibre edilmiş OBJ varsa onu, yoksa temizlenmiş OBJ'yi milimetre eksenine al
+    # Kalibre edilmiş OBJ varsa onu, yoksa yüzeyi onarılmış OBJ'yi milimetre eksenine al
     plan = json_oku(tarama_klasoru / "kumpas_plani.json", None)
     if plan and plan.get("kalibre_obj") and (tarama_klasoru / plan["kalibre_obj"]).is_file():
         kal_veri = _obj_ayristir(tarama_klasoru / plan["kalibre_obj"])
@@ -960,9 +1172,8 @@ def yuksek_detay_baski_stl_uret(
         V_mm = (rel - rel.min(axis=0)) * s0
         FV = np.array([[k[0] for k in u[1]] for u in kal_veri["ucgenler"]], dtype=np.int32)
     else:
-        temiz_veri = _obj_ayristir(tarama_klasoru / analiz["temiz_obj"])
         V_mm = uvw_br * s0
-        FV = np.array([[k[0] for k in u[1]] for u in temiz_veri["ucgenler"]], dtype=np.int32)
+        FV = np.array([[k[0] for k in u[1]] for u in baz_veri["ucgenler"]], dtype=np.int32)
 
     # X ve Y merkezini 0'a, Z tabanını 0'a hizala (dilimleyici tablasının tam ortasına otursun!)
     V_mm[:, 0] -= 0.5 * float(V_mm[:, 0].max() + V_mm[:, 0].min())
